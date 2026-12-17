@@ -1,42 +1,42 @@
-name: Public Rust Toolchain Metadata Probe
+name: Public crate archives
 on:
   push:
     branches: ["sub-nano/public-toolchain-probe"]
     paths: [".github/workflows/public-toolchain-probe.yml"]
 permissions: {}
 jobs:
-  probe:
+  crates:
     strategy:
       matrix:
-        component: [rustc, rust-std]
+        shard: [0, 1, 2, 3]
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
-      - name: Verify official public manifest and inspect distribution sizes
-        shell: bash
-        run: |
-          set -euo pipefail
-          name=channel-rust-1.98.1.toml
-          base=https://static.rust-lang.org/dist
-          curl --fail --silent --show-error --location "$base/$name" -o "$name"
-          curl --fail --silent --show-error --location "$base/$name.sha256" -o "$name.sha256"
-          sum=$(awk 'NR==1 {print $1}' "$name.sha256")
-          printf '%s  %s\n' "$sum" "$name" | sha256sum -c
-          {
-            echo "Official Rust distribution manifest SHA256: $sum"
-            python3 -c 'import tomllib,urllib.request; p=tomllib.load(open("channel-rust-1.98.1.toml","rb")); print("Rust distribution date",p["date"]); [print(n,(t:=p["pkg"][n]["target"]["x86_64-unknown-linux-gnu"])["xz_hash"],urllib.request.urlopen(urllib.request.Request(t["xz_url"],method="HEAD"),timeout=15).headers.get("Content-Length")) for n in ["rustc","rust-std","cargo"]]'
-          } | tee official-rust-metadata.txt
-      - name: Download and verify official Cargo component
-        shell: bash
+      - name: Fetch and verify public crate archives
         env:
-          COMPONENT: ${{ matrix.component }}
+          SHARD: ${{ matrix.shard }}
         run: |
-          set -euo pipefail
-          readarray -t pkg < <(python3 -c 'import os,tomllib; p=tomllib.load(open("channel-rust-1.98.1.toml","rb"))["pkg"][os.environ["COMPONENT"]]["target"]["x86_64-unknown-linux-gnu"]; print(p["xz_url"]); print(p["xz_hash"])')
-          curl --fail --silent --show-error --location "${pkg[0]}" -o ${COMPONENT}-1.98.1-x86_64-unknown-linux-gnu.tar.xz
-          printf '%s  %s\n' "${pkg[1]}" ${COMPONENT}-1.98.1-x86_64-unknown-linux-gnu.tar.xz | sha256sum -c
+          mkdir -p cache
+          python3 - <<'PY'
+          import concurrent.futures, hashlib, json, os, pathlib, urllib.request, tomllib
+          def get(url):
+              return urllib.request.urlopen(url, timeout=40).read()
+          data=get("https://raw.githubusercontent.com/sai2fast/zword/41a9c7fbc4d738779546a662b7bb1fbc5971f9d8/Cargo.lock")
+          assert hashlib.sha1(b"blob "+str(len(data)).encode()+bytes(1)+data).hexdigest()=="37a18e53788d8fff4badea0450162628e1c06f28"
+          items={(p["name"],p["version"]):p["checksum"] for p in tomllib.loads(data.decode())["package"] if p.get("source","").startswith("registry+")}
+          for n,v in {"ecdsa":"0.17.0","serde":"1.0.229","serde_core":"1.0.229","serde_derive":"1.0.229","serde_json":"1.0.154"}.items():
+              p=next(p for row in get(f"https://index.crates.io/{n[:2]}/{n[2:4]}/{n}").splitlines() if (p:=json.loads(row))["vers"]==v)
+              items[n,v]=p["cksum"]
+          def fetch(row):
+              (n,v), h=row
+              data=get(f"https://static.crates.io/crates/{n}/{n}-{v}.crate")
+              assert hashlib.sha256(data).hexdigest()==h,n
+              pathlib.Path(f"cache/{n}-{v}.crate").write_bytes(data)
+          with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+              print(len(list(ex.map(fetch,sorted(items.items())[int(os.environ["SHARD"])::4]))))
+          PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: official-rust-${{ matrix.component }}-1.98.1
-          path: ${{ matrix.component }}-1.98.1-x86_64-unknown-linux-gnu.tar.xz
+          name: public-crates-${{ matrix.shard }}
+          path: cache/*.crate
           retention-days: 1
