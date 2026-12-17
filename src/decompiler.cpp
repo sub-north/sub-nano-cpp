@@ -1,4 +1,5 @@
 #include "decompiler.hpp"
+#include "pe_address_map.hpp"
 
 #include <cstdint>
 #include <cstring>
@@ -11,12 +12,10 @@
 
 namespace {
 
-struct Section { uint32_t va, vsize, rsize, roff; };
-
 struct Pe {
     std::vector<uint8_t> bytes;
     uint64_t image_base = 0;
-    std::vector<Section> sections;
+    pe_address::Map addresses{0};
     bool has_exports = false;
     uint32_t export_dir_rva = 0, export_size = 0;
 
@@ -52,23 +51,23 @@ struct Pe {
             has_exports = export_dir_rva != 0 && export_size != 0;
         }
         size_t table = opt + opt_size;
-        for (size_t i = 0; i < nsec && table + (i + 1) * 40 <= bytes.size(); ++i) {
+        const auto header_size = u32(opt + 60);
+        if (pe < 64 || nsec > 96 || table + nsec * 40 > header_size ||
+            header_size > bytes.size() || ndd > (opt_size - 112) / 8) return false;
+        addresses = pe_address::Map(bytes.size());
+        addresses.add(0, header_size, 0, header_size);
+        for (size_t i = 0; i < nsec; ++i) {
             size_t at = table + i * 40;
-            sections.push_back({u32(at + 12), u32(at + 8), u32(at + 16), u32(at + 20)});
+            addresses.add(u32(at + 12), u32(at + 8), u32(at + 20), u32(at + 16));
         }
+        addresses.seal();
         return true;
     }
-    bool rva_to_off(uint32_t rva, size_t& off) const {
-        for (const auto& s : sections) {
-            uint32_t span = s.vsize > s.rsize ? s.vsize : s.rsize;
-            if (rva >= s.va && rva - s.va < span) {
-                uint32_t delta = rva - s.va;
-                if (delta >= s.rsize) return false;
-                off = uint64_t(s.roff) + delta;
-                return off < bytes.size();
-            }
-        }
-        return false;
+    bool rva_to_off(uint32_t rva, size_t& off, size_t extent = 1) const {
+        const auto location = addresses.find(rva);
+        if (!rva || !location || extent > location->available) return false;
+        off = size_t(location->file);
+        return true;
     }
     bool export_rva(const char* name, uint32_t& result) const {
         if (!has_exports) return false;
@@ -96,15 +95,11 @@ struct Pe {
         return false;
     }
     bool read_code(uint32_t rva, uint64_t& ip, std::vector<uint8_t>& code) const {
-        size_t off; if (!rva_to_off(rva, off)) return false;
-        size_t end = bytes.size();
-        for (const auto& s : sections) {
-            size_t start = s.roff, finish = size_t(s.roff) + s.rsize;
-            if (off >= start && off < finish && finish < end) end = finish;
-        }
-        if (end > bytes.size()) end = bytes.size();
+        const auto location = addresses.find(rva);
+        if (!rva || !location || image_base > UINT64_MAX - rva) return false;
         ip = image_base + rva;
-        code.assign(bytes.begin() + off, bytes.begin() + end);
+        code.assign(bytes.begin() + size_t(location->file),
+                    bytes.begin() + size_t(location->file + location->available));
         return true;
     }
 };

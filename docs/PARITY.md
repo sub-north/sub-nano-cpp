@@ -60,3 +60,16 @@ Optional read-only donor checks:
     python tests/macho_donor.py PATH_TO_CLI DONOR
 
 Both need unmodified original fixture files. ELF uses GNU readelf.
+
+### Shared PE address map
+
+The C++ decompile entry point uses a sealed map based on pinned donor
+`src/pe_metadata.rs` (`Pe::parse`, `mapped`, `map`). Headers and section
+ranges are validated in both RVA and file coordinates, sorted independent of
+table order, and looked up with explicit remaining file-backed extent. The
+map is reusable independently of the existing x86-64 decompile decoder:
+PE header parser → address map → byte ranges → export/import metadata →
+CLI pages. The map itself does not make any new upstream command available.
+The next milestone is export records and cursor semantics in
+`scan_exports`, then authenticated snapshot resolution for `pe-exports`.
+PE32 is not exposed through the current decompile entry point.

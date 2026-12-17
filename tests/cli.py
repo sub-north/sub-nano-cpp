@@ -3,6 +3,7 @@ import ctypes
 from pathlib import Path
 import subprocess as sp
 import sys
+import struct
 import tempfile
 import unittest
 
@@ -53,6 +54,29 @@ class Cli(unittest.TestCase):
                 for a in [0,1,0x7fffffff,0x80000000,0xffffffff,*range(0,5000,79)]:
                     for b in (0,1,17,0x80000000,0xffffffff):
                         self.assertEqual(fn(a,b,0,0)&0xffffffff,expected(a,b)&0xffffffff)
+
+    def test_mapping_contract(self):
+        original = self.pe.read_bytes()
+        header = struct.unpack_from('<I', original, 60)[0]
+        table = header + 24 + struct.unpack_from('<H', original, header + 20)[0]
+        count = struct.unpack_from('<H', original, header + 6)[0]
+        self.assertGreaterEqual(count, 2)
+        altered = self.root/'mapping.dll'
+
+        # Valid section table order is independent of RVA order.
+        ordered = bytearray(original)
+        ordered[table:table+80] = original[table+40:table+80] + original[table:table+40]
+        altered.write_bytes(ordered)
+        self.assertEqual(self.invoke(altered, 'sum', '--text'),
+                         self.invoke(self.pe, 'sum', '--text'))
+
+        # Source contract rejects ambiguous file and virtual ranges.
+        for field in (12, 20):
+            with self.subTest(section_field=field):
+                conflicting = bytearray(original)
+                conflicting[table+40+field:table+44+field] = original[table+field:table+field+4]
+                altered.write_bytes(conflicting)
+                self.invoke(altered, 'sum', '--text', success=False)
 
     def test_text_paging(self):
         lines=self.invoke(self.pe,'sum','--text').splitlines(keepends=True)
