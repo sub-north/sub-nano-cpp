@@ -1,4 +1,4 @@
-#include "../src/pe_exports.hpp"
+#include "../src/pe_export_json.hpp"
 #include <cassert>
 #include <iostream>
 #include <map>
@@ -41,5 +41,6 @@ int main() {
     assert(third.records.size()==1 && !third.next_offset);
     assert(third.records[0].ordinal==12 && !third.records[0].name);
     assert(third.records[0].forwarder->text=="other.destination");
+    assert(pe_exports::json(third,5,1,"complete") == R"({"status":"complete","offset":5,"limit":1,"next_offset":null,"records":[{"directory_file_offset":100,"ordinal":12,"address_table_file_offset":308,"name_pointer_file_offset":null,"name_ordinal_file_offset":null,"name":null,"target_rva":160,"target_file_offset":160,"forwarder":{"text":"other.destination","file_offset":160}}],"diagnostic":null})" "\n");
     std::cout << "PE export cursor: aliases, holes, ordinal-only forwarder, offsets passed\n";
 }

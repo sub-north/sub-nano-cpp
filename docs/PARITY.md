@@ -74,3 +74,13 @@ The shared typed export records and cursor from `scan_exports` now feed
 named decompile lookup. The next milestone is authenticated snapshot
 resolution and CLI JSON for `pe-exports`; neither is implemented here.
 PE32 is not exposed through the current decompile entry point.
+
+The snapshot binding primitive validates the pinned store's lowercase SHA-256
+ID syntax, applies a byte cap, checks the hash from a trusted provider, and
+hands the consumer those same verified bytes rather than reopening a path.
+The Linux primitive test uses OpenSSL to check a known digest; OpenSSL is not a
+new runtime dependency. PE export JSON is separately checked against the pinned
+`PePage<PeExport>` schema. Still needed: secure per-platform opening of store
+candidates (canonical and repair), native SHA-256 provider wiring, production
+parser integration, and exact pinned CLI differential proof. No new CLI
+command is claimed or exposed.

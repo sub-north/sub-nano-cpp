@@ -6,7 +6,9 @@ int wmain(int argc,wchar_t** argv) {
     if (argc!=4) return 2;
     auto id=snapshot::Id::parse("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     try {
-        auto result=snapshot::win::read_candidate(argv[1],id,argv[2],16);
+        auto result=std::wstring_view(argv[2])==L"--resolve"
+            ? snapshot::win::resolve(argv[1],id,16)
+            : snapshot::win::read_candidate(argv[1],id,argv[2],16);
         assert((result.bytes()==std::vector<uint8_t>{'a','b','c'}));
         if (std::wstring_view(argv[3])!=L"ok") return 3;
         std::cout<<"verified good snapshot\n";

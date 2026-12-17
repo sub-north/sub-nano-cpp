@@ -23,6 +23,10 @@ def worker(work):
         cursor = str(Path(exe).with_name('pe-export-cursor'))
         sp.run(['g++', '-std=c++20', '-O2', '-Wall', '-Wextra', 'tests/pe_exports.cpp',
                 '-o', cursor], check=True)
+        metadata = work / 'pe-store-gate'
+        sp.run(['g++', '-std=c++20', '-O2', '-Wall', '-Wextra', 'tests/pe_store_gate.cpp',
+                'src/decompiler.cpp', '-lcrypto', '-o', metadata], check=True)
+        sp.run([sys.executable, 'tests/pe_store_gate.py', metadata], check=True)
         sp.run([cursor], check=True)
         sp.run([sys.executable, 'tests/cli.py', exe], check=True)
         sp.run([sys.executable, 'tests/xa_catalog.py', exe], check=True)
@@ -53,11 +57,17 @@ def worker(work):
     (obj / 'input-repair.bin').write_bytes(b'abd')
     sp.run([snapshot, trusted, 'input.bin', 'ok'],check=True)
     sp.run([snapshot, trusted, 'input-repair.bin', 'mismatch'],check=True)
+    sp.run([snapshot, trusted, '--resolve', 'ok'],check=True)
+    (obj / 'input.bin').write_bytes(b'wrong')
+    (obj / 'input-repair.bin').write_bytes(b'abc')
+    sp.run([snapshot, trusted, '--resolve', 'ok'],check=True)
+    (obj / 'input-repair.bin').write_bytes(b'also wrong')
+    sp.run([snapshot, trusted, '--resolve', 'mismatch'],check=True)
     junction = work / 'redirected-store'
     result = gate.run_batch([f'mklink /J "{junction}" "{trusted}"'],cwd=work)
     result.check_returncode()
     try:
-        sp.run([snapshot, junction, 'input.bin', 'reparse'],check=True)
+        sp.run([snapshot, junction, '--resolve', 'reparse'],check=True)
     finally:
         junction.rmdir()
     sp.run([sys.executable, 'tests/xa_catalog.py', exe], check=True)
@@ -65,6 +75,13 @@ def worker(work):
     sp.run([sys.executable, 'tests/static_archive.py', exe, 'Ar.test_pages'], check=True)
     gate.DEFAULT_STORE_ROOT = work / 'stores'
     fixture = gate.compile_fixture(vc, work / 'fixture')
+    metadata = work / 'pe-store-gate.exe'
+    build = gate.run_batch([f'call "{vc}" >nul',
+                            f'cl /nologo /O2 /MT /EHsc /std:c++20 /D_WIN32_WINNT=0x0A00 /Fe:"{metadata}" '
+                            f'"{ROOT / "tests/pe_store_gate.cpp"}" "{ROOT / "src/decompiler.cpp"}" bcrypt.lib'], cwd=work)
+    print(build.stdout,build.stderr,flush=True)
+    build.check_returncode()
+    sp.run([sys.executable, 'tests/pe_msvc_store.py', metadata, fixture, *gate.TARGETS], check=True)
     rows, _ = gate.check_behavior(vc, fixture, exe, work, work / 'roundtrip')
     (EVIDENCE / 'vectors.json').write_text(json.dumps(rows,indent=2)+'\n')
     for row in rows:
