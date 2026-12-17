@@ -1,0 +1,42 @@
+name: Public crate archives
+on:
+  push:
+    branches: ["sub-nano/public-toolchain-probe"]
+    paths: [".github/workflows/public-toolchain-probe.yml"]
+permissions: {}
+jobs:
+  crates:
+    strategy:
+      matrix:
+        shard: [0, 1, 2, 3]
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Fetch and verify public crate archives
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          mkdir -p cache
+          python3 - <<'PY'
+          import concurrent.futures, hashlib, json, os, pathlib, urllib.request, tomllib
+          def get(url):
+              return urllib.request.urlopen(url, timeout=40).read()
+          data=get("https://raw.githubusercontent.com/sai2fast/zword/41a9c7fbc4d738779546a662b7bb1fbc5971f9d8/Cargo.lock")
+          assert hashlib.sha1(b"blob "+str(len(data)).encode()+bytes(1)+data).hexdigest()=="37a18e53788d8fff4badea0450162628e1c06f28"
+          items={(p["name"],p["version"]):p["checksum"] for p in tomllib.loads(data.decode())["package"] if p.get("source","").startswith("registry+")}
+          for n,v in {"ecdsa":"0.17.0","serde":"1.0.229","serde_core":"1.0.229","serde_derive":"1.0.229","serde_json":"1.0.154"}.items():
+              p=next(p for row in get(f"https://index.crates.io/{n[:2]}/{n[2:4]}/{n}").splitlines() if (p:=json.loads(row))["vers"]==v)
+              items[n,v]=p["cksum"]
+          def fetch(row):
+              (n,v), h=row
+              data=get(f"https://static.crates.io/crates/{n}/{n}-{v}.crate")
+              assert hashlib.sha256(data).hexdigest()==h,n
+              pathlib.Path(f"cache/{n}-{v}.crate").write_bytes(data)
+          with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+              print(len(list(ex.map(fetch,sorted(items.items())[int(os.environ["SHARD"])::4]))))
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: public-crates-${{ matrix.shard }}
+          path: cache/*.crate
+          retention-days: 1
