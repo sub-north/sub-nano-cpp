@@ -3,13 +3,14 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess as sp
+import sys
 import statistics
 import tempfile
 import time
 from zipfile import ZipFile, ZIP_DEFLATED
 
 
-def compare(root,work,candidate,gate,fixture,output,metadata):
+def compare(root,work,candidate,gate,fixture,output,metadata,capture):
     donor = work / 'zword.exe'
     archive = root / 'oracle.zip'
     expected = '1b427e95ca0ab2188a05fa9c600aa39564bbd86752a0759ef1b4d0555d50625b'
@@ -31,6 +32,8 @@ def compare(root,work,candidate,gate,fixture,output,metadata):
     def save():
         report.write_text(json.dumps(results,indent=2)+'\n')
     save()
+    sp.run([sys.executable,'tests/pe_delay_gate.py',metadata,capture,donor,output/'pe-dual-oracle.json'],
+           cwd=root,check=True)
     # Both binaries consume the SAME snapshot produced by the attested
     # release's ordinary import entry point. No user or deployed inputs.
     bridge_store = work / 'pe-export-oracle'

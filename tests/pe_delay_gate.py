@@ -19,7 +19,7 @@ def tool(name):
         return fallback
     raise RuntimeError('CI LLVM tool missing: '+name)
 
-metadata,capture=map(Path,sys.argv[1:])
+metadata,capture=map(Path,sys.argv[1:3])
 with tempfile.TemporaryDirectory() as work:
     root=Path(work)
     clang,lld,reader=map(tool,('clang','lld-link','llvm-readobj'))
@@ -117,3 +117,53 @@ with tempfile.TemporaryDirectory() as work:
     assert refused['diagnostic']=='reading PE delay import index: PE delay import tables disagree on their terminator'
     print('Mixed preferred-address index: 3/3 rows, cross-table cursor, identical held SHA, refusal of either incomplete table')
     print('LLVM-linked PE32+ delay imports: 2/2 names, held SHA, width/offsets, paging, separation, reserved flags and mismatched terminator PASS')
+
+    # The user-facing command contract is compiled only into this test harness.
+    # Verify the original CLI option names, defaults, JSON, and status channels.
+    def command(name,*args):
+        return sp.run([metadata,name,*args],cwd=root,capture_output=True,text=True)
+    for name,payload in [('pe-imports',ordinary),('pe-delay-imports',report),('pe-exports',None)]:
+        p=command(name,sha,'--store',store)
+        assert p.returncode==0 and not p.stderr
+        parsed=json.loads(p.stdout)
+        if payload is not None:
+            assert parsed==payload
+        else:
+            assert parsed['status']=='complete' and parsed['records'][0]['name']['text']=='Example'
+        q=command(name,'--limit=1','--offset','0','--store',store,'--',sha)
+        assert q.returncode==0 and json.loads(q.stdout)['records']==parsed['records'][:1]
+        invalid=command(name,sha,'--store',store,'--limit','0')
+        assert invalid.returncode==1 and not invalid.stderr
+        assert json.loads(invalid.stdout)=={'status':'error','message':'PE page limit must be in 1..=256'}
+        invalid=command(name,sha,'--store',store,'--limit','not-a-number')
+        assert invalid.returncode==2 and invalid.stderr and not invalid.stdout
+    default_store=root/'.zword'
+    store.rename(default_store)
+    assert json.loads(command('pe-delay-imports',sha).stdout)==report
+    print('Test-only pinned commands: 3 distinct routes, real held store, original option names/defaults, JSON versus argument errors PASS')
+
+    if len(sys.argv)>3:
+        donor=Path(sys.argv[3])
+        output=Path(sys.argv[4])
+        ref_store=root/'release-store'
+        real=root/'consumer.dll'
+        import_doc=json.loads(sp.check_output([donor,'import',real,'--store',ref_store],cwd=root,text=True))
+        assert import_doc['binary_id']==sha
+        rows=[]
+        for name in ('pe-imports','pe-delay-imports','pe-exports'):
+            for offset,limit in [(0,32),(0,1),(1,1),(10,1)]:
+                args=[name,sha,'--store',ref_store,'--offset',str(offset),'--limit',str(limit)]
+                a=sp.run([donor,*args],cwd=root,capture_output=True,text=True,timeout=15)
+                b=sp.run([metadata,*args],cwd=root,capture_output=True,text=True,timeout=15)
+                assert b.returncode==0 and not b.stderr,b.stderr
+                expected=json.loads(a.stdout) if not a.returncode else None
+                actual=json.loads(b.stdout)
+                details=dict(command=name,offset=offset,limit=limit,release_exit=a.returncode,
+                             candidate_exit=b.returncode,strict=expected==actual,
+                             expected=expected,actual=actual)
+                if a.returncode:
+                    details['release_error']=a.stderr.replace(str(root),'<job-work>')[:1000]
+                rows.append(details)
+                print('Dual-linked stock cross-tag',name,offset,limit,
+                      'STRICT MATCH' if details['strict'] else 'DIFFERENT')
+        output.write_text(json.dumps(dict(version='attested v0.2.3',pages=rows),indent=2)+'\n')

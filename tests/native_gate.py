@@ -105,7 +105,7 @@ def worker(work):
         raise SystemExit(1)
     if os.environ.get('COMPARE_RELEASE')=='1':
         from release_oracle import compare
-        compare(ROOT,work,exe,gate,fixture,EVIDENCE,metadata)
+        compare(ROOT,work,exe,gate,fixture,EVIDENCE,metadata,capture)
 
 
 def main():
