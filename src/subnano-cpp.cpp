@@ -1,16 +1,18 @@
 #include "decompiler.hpp"
 #include <cstdio>
+#include <filesystem>
 #include <cstring>
 #include <string>
 #include <vector>
 
 int main(int argc, char** argv) {
+    const auto command = std::filesystem::path(argv[0]).stem().string();
     if (argc < 4 || std::strcmp(argv[1], "decompile") != 0) {
         if (argc >= 2 && (std::strcmp(argv[1], "--help") == 0 || std::strcmp(argv[1], "-h") == 0)) {
-            std::printf("Usage: subnano-cpp decompile <PE> <FUNCTION> [--text] [options]\n");
+            std::printf("Usage: %s decompile <PE> <FUNCTION> [--text] [options]\n", command.c_str());
             return 0;
         }
-        std::fprintf(stderr, "usage: subnano-cpp decompile <PE> <FUNCTION>\n");
+        std::fprintf(stderr, "usage: %s decompile <PE> <FUNCTION>\n", command.c_str());
         return 1;
     }
     std::vector<char> buffer(1 << 20);
