@@ -36,7 +36,7 @@ Handle private_store(const std::filesystem::path& path,PSID user) {
     SECURITY_ATTRIBUTES attrs{sizeof(SECURITY_ATTRIBUTES),desc,FALSE};
     if (!CreateDirectoryW(path.c_str(),&attrs) && GetLastError()!=ERROR_ALREADY_EXISTS)
         throw std::runtime_error("capture private store unavailable");
-    auto guard=open_plain(path,true);
+    auto guard=open_plain(path,true,true);
     PSID owner=nullptr;
     PACL list=nullptr;
     PSECURITY_DESCRIPTOR actual=nullptr;
@@ -85,7 +85,7 @@ void publish(const std::filesystem::path& root,const snapshot::Id& id,const std:
         if (!std::string_view(e.what()).starts_with("no verified input snapshot")) throw;
     }
     if (found) return;
-    auto object=open_object(root,id);
+    auto object=open_object(root,id,true);
     const auto pid=std::to_wstring(GetCurrentProcessId());
     Handle draft(CreateFileW((object.path/(L".pending-"+pid)).c_str(),
                             GENERIC_WRITE|FILE_READ_ATTRIBUTES|DELETE,0,nullptr,CREATE_NEW,
@@ -116,6 +116,9 @@ void publish(const std::filesystem::path& root,const snapshot::Id& id,const std:
     // The Win32 API rejected its relative RootDirectory form on this runner.
     // Use its documented fully-qualified form, with ALL guarded ancestor
     // handles and the ACL checked, and never overwrite the destination.
+    // Publication guards permit directory writes (rename requires it) but
+    // still prohibit delete/rename of guarded ancestors. The object tree is
+    // owner-only; this is not an untrusted/multi-user destination resolver.
     if (rename_new(draft.get(),object.path/L"input.bin")) { committed=true; return; }
     // Existing canonical content must never be changed. Retry only as a new
     // name within the same already-held private directory.
@@ -124,7 +127,7 @@ void publish(const std::filesystem::path& root,const snapshot::Id& id,const std:
     committed=true;
 }
 void capture(const std::filesystem::path& test_root) {
-    auto outer=guard_directory(test_root);
+    auto outer=guard_directory(test_root,true);
     auto data=current_identity();
     auto sid=reinterpret_cast<TOKEN_USER*>(data.data())->User.Sid;
     auto input=open_plain(outer.path/"fixture.dll",false);
