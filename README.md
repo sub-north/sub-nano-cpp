@@ -71,7 +71,7 @@ its output. See `evidence/` for raw output and its PNG summary. Neither check
 runs the upstream Rust binary. For actual Windows donor comparisons supply
 `--zword` explicitly as below.
 
-### Inspect archives and ELF headers
+### Inspect archives and object headers
 
 `subnano-cpp inspect example.zip --offset 0 --limit 100` emits JSON listing
 compressed and original sizes, directory flags, header offsets, compression
@@ -87,6 +87,15 @@ For little-endian x86-64, i386 and AArch64 ELF inputs, the inspect command
 pages load segments and reports an entry address when present. This is
 metadata only. The relocatable note describes upstream layout behaviour;
 the C++ tool does not perform that layout or decompile ELF files.
+Little-endian 64-bit Mach-O objects also support segment listing on
+x86-64 and ARM64. This does not cover fat files or executables.
+
+### Catalog XA sector metadata
+
+`subnano-cpp inspect-xa-audio example.xa` reads one saved XA extent
+composed of 2336-byte sector bodies. It lists per-channel status and frame
+counts, never decodes audio or writes files. The CLI distinguishes
+unsupported coding, repeated channels, padding and invalid subheaders.
 
 The Windows CI job additionally checks a public Zword **v0.2.3** release
 after validating its published SHA-256 and GitHub provenance. This is

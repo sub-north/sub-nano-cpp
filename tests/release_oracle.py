@@ -52,6 +52,17 @@ def compare(root,work,candidate,gate,fixture,output):
             if not same:
                 print('Mismatch keys:',[k for k in set(reference)|set(actual) if reference.get(k)!=actual.get(k)])
             save()
+    from xa_catalog import examples, run
+    results['xa']={}
+    for name,data in examples().items():
+        expected=run(donor,work,data)
+        actual=run(candidate,work,data)
+        same=expected==actual
+        results['xa'][name]=dict(match=same,expected=expected,actual=actual)
+        if not same: print('XA mismatch:',name)
+    save()
+    print('XA comparisons:',sum(r['match'] for r in results['xa'].values()),'of',len(results['xa']))
+    if not all(r['match'] for r in results['xa'].values()): raise SystemExit(1)
     # Alternate order and discard the warmup. This is a subprocess latency
     # measurement, not an in-process CPU or memory benchmark.
     timings={'candidate':[],'release':[]}

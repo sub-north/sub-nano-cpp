@@ -1,6 +1,8 @@
 #include "decompiler.hpp"
 #include "zip_listing.hpp"
 #include "ar_listing.hpp"
+#include "xa_catalog.hpp"
+#include "macho_listing.hpp"
 #include "elf_listing.hpp"
 #include <charconv>
 #include <cstdio>
@@ -88,12 +90,24 @@ bool page(View& text, const Options& opts) {
 int main(int argc, char** argv) try {
     const auto command = std::filesystem::path(argv[0]).stem().string();
     if (argc >= 2 && (View(argv[1]) == "--help" || View(argv[1]) == "-h" ||
-        ((View(argv[1]) == "decompile" || View(argv[1]) == "inspect") && argc == 3 && View(argv[2]) == "--help"))) {
+        ((View(argv[1]) == "decompile" || View(argv[1]) == "inspect" || View(argv[1]) == "inspect-xa-audio") && argc == 3 && View(argv[2]) == "--help"))) {
         std::printf("Usage: %s decompile <PE> <FUNCTION> [--text] [--offset LINES] "
                     "[--max-bytes BYTES] [--max-input-bytes BYTES]\n"
                     "Compatibility only: --no-pdb --budget-ms MS --store PATH (no index)\n",command.c_str());
-        std::printf("       %s inspect <ZIP32-ar-ELF> [--offset INDEX] [--limit COUNT]\n",command.c_str());
+        std::printf("       %s inspect <ZIP32-ar-ELF-MH_OBJECT> [--offset INDEX] [--limit COUNT]\n",command.c_str());
+        std::printf("       %s inspect-xa-audio <PATH>\n",command.c_str());
         return 0;
+    }
+    if (argc>=2 && View(argv[1])=="inspect-xa-audio") {
+        const bool escaped=argc==4 && View(argv[2])=="--";
+        if (!escaped && (argc!=3 || View(argv[2]).starts_with('-'))) {
+            std::fputs("usage: inspect-xa-audio <PATH>\n",stderr);
+            return 2;
+        }
+        std::string catalog;
+        int status=xa::inspect(argv[escaped?3:2],catalog);
+        if (std::fwrite(catalog.data(),1,catalog.size(),stdout)!=catalog.size() || std::fflush(stdout)) return 1;
+        return status;
     }
     Options opts;
     opts.inspect = argc >= 2 && View(argv[1]) == "inspect";
@@ -108,6 +122,8 @@ int main(int argc, char** argv) try {
         auto magic = listing::read_at(input,0,4);
         if (magic == "\177ELF")
             text = elf_listing::inspect(path,opts.offset,opts.limit);
+        else if (magic == "\xcf\xfa\xed\xfe")
+            text = macho_listing::inspect(path,opts.offset,opts.limit);
         else if (magic == "!<ar" || magic == "!<th")
             text = ar_listing::inspect(path,opts.offset,opts.limit);
         else

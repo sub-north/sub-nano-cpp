@@ -21,6 +21,7 @@ def worker(work):
         sp.run(['g++', '-std=c++20', '-O2', '-Wall', '-Wextra', 'src/decompiler.cpp',
                 'src/subnano-cpp.cpp', '-o', exe], check=True)
         sp.run([sys.executable, 'tests/cli.py', exe], check=True)
+        sp.run([sys.executable, 'tests/xa_catalog.py', exe], check=True)
         sp.run([sys.executable, 'tests/elf.py', exe], check=True)
         sp.run([sys.executable, 'tests/archive.py', exe], check=True)
         sp.run([sys.executable, 'tests/static_archive.py', exe, 'Ar.test_pages'], check=True)
@@ -34,6 +35,7 @@ def worker(work):
                             f'"{ROOT / "src/decompiler.cpp"}" "{ROOT / "src/subnano-cpp.cpp"}"'], cwd=work)
     print(build.stdout,build.stderr,flush=True)
     build.check_returncode()
+    sp.run([sys.executable, 'tests/xa_catalog.py', exe], check=True)
     sp.run([sys.executable, 'tests/archive.py', exe], check=True)
     sp.run([sys.executable, 'tests/static_archive.py', exe, 'Ar.test_pages'], check=True)
     gate.DEFAULT_STORE_ROOT = work / 'stores'

@@ -69,7 +69,7 @@
     "materialize-slice": "absent",
     "materialize-img4-payload": "absent",
     "decode-img4-payload": "absent",
-    "inspect-xa-audio": "absent",
+    "inspect-xa-audio": "partial",
     "scan-ps-tim": "absent",
     "decode-ps-tim": "absent",
     "scan-ps-vag": "absent",
@@ -158,8 +158,8 @@
     "libsig-matches": "absent"
   },
   "command_status": {
-    "partial": 2,
-    "absent": 152
+    "partial": 3,
+    "absent": 151
   },
   "source_files": [
     "src/aarch64.rs",

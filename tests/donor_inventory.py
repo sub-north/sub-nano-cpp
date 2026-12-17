@@ -28,7 +28,7 @@ def inventory(root):
         override = None
         if key in commands:
             raise ValueError('duplicate variant: '+key)
-        commands[key] = 'partial' if key in {'decompile', 'inspect'} else 'absent'
+        commands[key] = 'partial' if key in {'decompile', 'inspect', 'inspect-xa-audio'} else 'absent'
     if len(commands) != 154 or 'decompile' not in commands:
         raise SystemExit('incomplete command inventory')
     files = sorted(p.relative_to(root).as_posix() for p in root.rglob('*')

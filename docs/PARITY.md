@@ -13,12 +13,12 @@ using an unmodified imported archive extracted with its original line endings.
 
 | Surface | Status |
 | --- | --- |
-| CLI | 154 top-level variants, **0 complete**, two partial, 152 absent |
+| CLI | 154 top-level variants, **0 complete**, three implemented in part, 151 absent |
 | Runtime | Standalone C++20, no runtime upstream subprocess |
 | Partial implementation | Named export, x86-64 PE32+, basic integer operations, C-text emission; ZIP32 and static archive directory inspection |
 | CLI controls | Line offset, whole-line byte budget, input cap; no PDB, persistent store or budget scheduler |
 | Unimplemented outputs | JSON, instruction evidence, source annotations, address lookup, paging metadata |
-| Other inputs | ELF header and segment listing only; no Mach-O, managed bytecode, firmware or general archive support (no ZIP64, legacy filename encodings, or general extraction) |
+| Other inputs | ELF header and segment listing plus little-endian Mach-O 64-bit objects; no general Mach-O, managed bytecode, firmware or general archive support (no ZIP64, legacy filename encodings, or general extraction) |
 | Other backends | No other donor architecture, MCP, emulator, side databases, or auxiliary executables |
 | Verification | See native CI artifacts for the tested revision. No inference beyond those tests. |
 | Actual upstream branch coverage / performance | Unknown; not inferred from source volume or fixture checks |
@@ -46,3 +46,17 @@ This ports the assertions in Zword's
 C++ CLI. It does not run the Rust test suite. Source: Zword contributors
 (Apache-2.0), src/ar_archive.rs, src/coff_obj.rs and
 tests/relocatable_objects.rs. The native C++ reader is an adaptation.
+
+
+The native `inspect-xa-audio` catalog ports the single-file sector
+classification, channel ordering, padding, mixed coding, terminal reuse
+and byte/count limits from src/xa_audio.rs. It is not the decoder.
+Malformed data returns the donor's JSON error shape. OS errors, CLI parser
+details and file-change races have not been exhaustively compared. The
+command remains marked partial until the pinned executable gate is available.
+Optional read-only donor checks:
+
+    python tests/elf_donor.py PATH_TO_CLI DONOR
+    python tests/macho_donor.py PATH_TO_CLI DONOR
+
+Both need unmodified original fixture files. ELF uses GNU readelf.
