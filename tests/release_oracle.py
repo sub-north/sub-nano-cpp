@@ -9,7 +9,7 @@ import time
 from zipfile import ZipFile, ZIP_DEFLATED
 
 
-def compare(root,work,candidate,gate,fixture,output):
+def compare(root,work,candidate,gate,fixture,output,metadata):
     donor = work / 'zword.exe'
     archive = root / 'oracle.zip'
     expected = '1b427e95ca0ab2188a05fa9c600aa39564bbd86752a0759ef1b4d0555d50625b'
@@ -31,6 +31,52 @@ def compare(root,work,candidate,gate,fixture,output):
     def save():
         report.write_text(json.dumps(results,indent=2)+'\n')
     save()
+    # Both binaries consume the SAME snapshot produced by the attested
+    # release's ordinary import entry point. No user or deployed inputs.
+    bridge_store = work / 'pe-export-oracle'
+    digest_id = gate.sha256(fixture)
+    imported = sp.run([donor,'import',fixture,'--store',bridge_store],
+                      cwd=work,capture_output=True,text=True,timeout=45)
+    help_result = sp.run([donor,'pe-exports','--help'],cwd=work,capture_output=True,
+                         text=True,timeout=10)
+    def sanitize(raw):
+        return raw.replace(str(work),'<job-work>')[:2000]
+    bridge = dict(binary_id=digest_id,tag='v0.2.3',import_exit=imported.returncode,
+                  pe_exports_help_exit=help_result.returncode,pages=[])
+    results['pe_export_bridge']=bridge
+    if imported.returncode or help_result.returncode:
+        bridge['blocked'] = dict(import_error=sanitize(imported.stderr),
+                                 command_error=sanitize(help_result.stderr))
+        save()
+        print('PE bridge BLOCKED:',bridge['blocked'],flush=True)
+        raise SystemExit(1)
+    import_result = json.loads(imported.stdout)
+    if import_result.get('binary_id') != digest_id:
+        bridge['blocked']='release import did not return the fixture SHA-256 ID'
+        save()
+        raise ValueError(bridge['blocked'])
+    for offset,limit in [(0,256),(0,1),(1,1),(3,2),(5,1),(6,1),(7,32),(1024,1),
+                         (0,0),(0,257)]:
+        a=sp.run([donor,'pe-exports',digest_id,'--offset',str(offset),'--limit',str(limit),
+                  '--store',bridge_store],cwd=work,capture_output=True,text=True,timeout=15)
+        b=sp.run([metadata,bridge_store,digest_id,str(offset),str(limit)],
+                 cwd=work,capture_output=True,text=True,timeout=15)
+        reference=json.loads(a.stdout) if a.returncode==0 else None
+        actual=json.loads(b.stdout) if b.returncode==0 else None
+        if limit in (0,257):
+            # Process rejection, not error presentation equivalence.
+            same = a.returncode!=0 and b.returncode!=0 and not a.stdout and not b.stdout
+        else:
+            same = a.returncode==0 and b.returncode==0 and reference==actual
+        row=dict(offset=offset,limit=limit,match=same,release_exit=a.returncode,
+                 candidate_exit=b.returncode,expected=reference,actual=actual)
+        if not same:
+            row.update(release_error=sanitize(a.stderr),candidate_error=sanitize(b.stderr))
+        bridge['pages'].append(row)
+        print('PE bridge',offset,limit,'PASS' if same else 'FAIL',flush=True)
+        save()
+    if not all(row['match'] for row in bridge['pages']):
+        raise SystemExit(1)
     # Real repository text sources only, no .git, environment or runner metadata.
     sample = work / 'source.zip'
     with ZipFile(sample,'w',ZIP_DEFLATED) as z:
