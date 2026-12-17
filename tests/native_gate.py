@@ -39,6 +39,27 @@ def worker(work):
                             f'"{ROOT / "src/decompiler.cpp"}" "{ROOT / "src/subnano-cpp.cpp"}"'], cwd=work)
     print(build.stdout,build.stderr,flush=True)
     build.check_returncode()
+    snapshot = work / 'snapshot-windows.exe'
+    build = gate.run_batch([f'call "{vc}" >nul',
+                            f'cl /nologo /O2 /MT /EHsc /std:c++20 /D_WIN32_WINNT=0x0A00 /Fe:"{snapshot}" '
+                            f'"{ROOT / "tests/snapshot_windows.cpp"}" bcrypt.lib'], cwd=work)
+    print(build.stdout,build.stderr,flush=True)
+    build.check_returncode()
+    trusted = work / 'trusted-store'
+    digest = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+    obj = trusted / 'objects' / 'ba' / digest
+    obj.mkdir(parents=True)
+    (obj / 'input.bin').write_bytes(b'abc')
+    (obj / 'input-repair.bin').write_bytes(b'abd')
+    sp.run([snapshot, trusted, 'input.bin', 'ok'],check=True)
+    sp.run([snapshot, trusted, 'input-repair.bin', 'mismatch'],check=True)
+    junction = work / 'redirected-store'
+    result = gate.run_batch([f'mklink /J "{junction}" "{trusted}"'],cwd=work)
+    result.check_returncode()
+    try:
+        sp.run([snapshot, junction, 'input.bin', 'reparse'],check=True)
+    finally:
+        junction.rmdir()
     sp.run([sys.executable, 'tests/xa_catalog.py', exe], check=True)
     sp.run([sys.executable, 'tests/archive.py', exe], check=True)
     sp.run([sys.executable, 'tests/static_archive.py', exe, 'Ar.test_pages'], check=True)
