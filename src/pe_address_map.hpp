@@ -36,6 +36,11 @@ public:
             if (raw[i-1].file + raw[i-1].size > raw[i].file)
                 throw std::runtime_error("overlapping PE file mappings");
     }
+    bool virtual_contains(uint32_t rva,uint64_t size) const {
+        return std::any_of(ranges.begin(),ranges.end(),[=](const Range& r){
+            return r.rva<=rva && rva<r.end && size<=r.end-rva;
+        });
+    }
     std::optional<Location> find(uint32_t rva) const {
         const auto pos = std::upper_bound(ranges.begin(), ranges.end(), rva,
             [](uint32_t key, const Range& row){return key < row.rva;});

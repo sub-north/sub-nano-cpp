@@ -4,6 +4,7 @@
 #include "pe_export_json.hpp"
 #include "pe_verified_export.hpp"
 #include "pe_imports.hpp"
+#include "pe_delay_imports.hpp"
 
 #include <cstdint>
 #include <cstring>
@@ -22,6 +23,7 @@ struct Pe {
     pe_address::Map addresses{0};
     uint32_t export_dir_rva = 0, export_size = 0, import_rva = 0, import_size = 0;
     unsigned thunk_size=0;
+    uint32_t delay_rva=0,delay_size=0;
     bool delay_imports=false;
 
     uint16_t u16(size_t off) const { return uint16_t(bytes.at(off)) | (uint16_t(bytes.at(off + 1)) << 8); }
@@ -63,8 +65,10 @@ struct Pe {
         if (ndd>1 && opt_size>=dirs+16) {
             import_rva=u32(dd+8); import_size=u32(dd+12);
         }
-        if (ndd>13 && opt_size>=dirs+112)
-            delay_imports=(u32(dd+104)|u32(dd+108))!=0;
+        if (ndd>13 && opt_size>=dirs+112) {
+            delay_rva=u32(dd+104); delay_size=u32(dd+108);
+            delay_imports=(delay_rva|delay_size)!=0;
+        }
         size_t table = opt + opt_size;
         const auto header_size = u32(opt + 60);
         if (pe < 64 || nsec > 96 || table + nsec * 40 > header_size ||
@@ -85,6 +89,9 @@ struct Pe {
         if (extent > location->available)
             throw std::runtime_error("PE metadata range exceeds file-backed mapping");
         return location->file;
+    }
+    bool virtual_contains(uint32_t rva,uint64_t width) const {
+        return addresses.virtual_contains(rva,width);
     }
     uint64_t available(uint32_t rva) const { return addresses.find(rva)->available; }
     uint64_t get64(uint64_t off) const { return u64(size_t(off)); }
@@ -668,4 +675,26 @@ std::string pe_verified_import(snapshot::VerifiedBytes&& verified, uint64_t offs
         page.next_offset.reset();
     }
     return pe_imports::json(page,offset,limit,status);
+}
+
+std::string pe_verified_delay(snapshot::VerifiedBytes&& verified, uint64_t offset, size_t limit) {
+    if (!limit || limit > 256) throw std::invalid_argument("PE page limit must be in 1..=256");
+    Pe pe;
+    pe.bytes=std::move(verified).take();
+    pe_delay::Page page;
+    std::string_view status="complete";
+    try {
+        if (!pe.parse(false)) {
+            status="unsupported";
+            page.diagnostic="expected a PE32 or PE32+ image";
+        } else {
+            pe_delay::scan(pe,pe.delay_rva,pe.delay_size,pe.thunk_size,pe.image_base,offset,limit,page);
+            if (!page.diagnostic.empty()) status="partial";
+        }
+    } catch (const std::runtime_error& e) {
+        status=page.records.empty() ? "malformed" : "partial";
+        page.diagnostic=e.what();
+        page.next_offset.reset();
+    }
+    return pe_delay::json(page,offset,limit,status);
 }

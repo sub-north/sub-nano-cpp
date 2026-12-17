@@ -30,6 +30,7 @@ def worker(work):
         sp.run(['g++', '-std=c++20', '-O2', '-Wall', '-Wextra', 'tests/capture_test_fixture.cpp',
                 '-lcrypto', '-o', importer], check=True)
         sp.run([sys.executable, 'tests/pe_store_gate.py', metadata, importer], check=True)
+        sp.run([sys.executable, 'tests/pe_delay_gate.py', metadata, importer], check=True)
         sp.run([cursor], check=True)
         sp.run([sys.executable, 'tests/cli.py', exe], check=True)
         sp.run([sys.executable, 'tests/xa_catalog.py', exe], check=True)
@@ -95,6 +96,7 @@ def worker(work):
                               f'dumpbin /imports "{fixture}" > "{import_report}"'], cwd=work)
     inspect.check_returncode()
     sp.run([sys.executable, 'tests/pe_msvc_store.py', metadata, capture, fixture, import_report, *gate.TARGETS], check=True)
+    sp.run([sys.executable, 'tests/pe_delay_gate.py', metadata, capture], check=True)
     rows, _ = gate.check_behavior(vc, fixture, exe, work, work / 'roundtrip')
     (EVIDENCE / 'vectors.json').write_text(json.dumps(rows,indent=2)+'\n')
     for row in rows:

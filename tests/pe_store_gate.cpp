@@ -13,7 +13,8 @@ int main(int argc,char** argv) {
 #endif
     if (argc!=5 && argc!=6) return 2;
     const bool imports=argc==6 && std::filesystem::path(argv[5])=="imports";
-    if (argc==6 && !imports) return 2;
+    const bool delay=argc==6 && std::filesystem::path(argv[5])=="delay-imports";
+    if (argc==6 && !imports && !delay) return 2;
     try {
         const std::filesystem::path root(argv[1]);
         std::string hex;
@@ -29,7 +30,8 @@ int main(int argc,char** argv) {
 #endif
         const auto offset=std::stoull(argv[3]), limit=std::stoull(argv[4]);
         std::cout << (imports ? pe_verified_import(std::move(bytes),offset,limit)
-                             : pe_verified_export(std::move(bytes),offset,limit));
+                             : delay ? pe_verified_delay(std::move(bytes),offset,limit)
+                                     : pe_verified_export(std::move(bytes),offset,limit));
         return !std::cout;
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
