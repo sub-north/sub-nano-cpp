@@ -56,7 +56,20 @@ The build uses the static MSVC runtime (`/MT`) and no third-party dependencies.
 sub-nano-cpp.exe decompile <PE> <FUNCTION> --text
 ```
 
-The command writes decompiled C pseudocode to stdout and exits `0` on success, or writes an error to stderr and exits `1` if the function cannot be decompiled. `--text` is accepted for Zword CLI compatibility; the CLI reads only the command, PE path, and function name, so additional Zword-style flags are ignored. Plain-text output is the only format.
+The command emits plain C pseudocode (with or without `--text`). Page with
+`--offset LINES` and `--max-bytes N` (default 262144, range 1–1048576).
+An oversized first line is returned whole. Limit the input size with
+`--max-input-bytes N` (default 32 GiB). Unknown options, repeats and
+unsupported output modes are rejected. The gate's `--store`, `--budget-ms`
+and `--no-pdb` are accepted for compatibility only: there is no persistent
+index, PDB access or budget scheduler here.
+
+Run `python tests/native_gate.py` with Pillow installed. Windows uses MSVC
+and the six original sample exports. Linux uses GNU x86-64 GCC and binutils
+with PE support to build a separate test DLL, invoke this CLI and recompile
+its output. See `evidence/` for raw output and its PNG summary. Neither check
+runs the upstream Rust binary. For actual Windows donor comparisons supply
+`--zword` explicitly as below.
 
 ## Verification
 

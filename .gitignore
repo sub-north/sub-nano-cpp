@@ -8,3 +8,5 @@
 *.exp
 __pycache__/
 .tmp/
+
+/evidence/

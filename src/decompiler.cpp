@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <iomanip>
 #include <sstream>
 #include <string>
@@ -27,22 +28,26 @@ struct Pe {
     uint64_t u64(size_t off) const {
         return uint64_t(u32(off)) | (uint64_t(u32(off + 4)) << 32);
     }
-    bool read(const char* path) {
-        std::ifstream in(path, std::ios::binary);
+    bool read(const char* path, uint64_t limit) {
+        std::ifstream in(path, std::ios::binary | std::ios::ate);
         if (!in) return false;
-        bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        const std::streamoff len = in.tellg();
+        if (len < 0 || uint64_t(len) > limit || uint64_t(len) > bytes.max_size() ||
+            len > std::numeric_limits<std::streamsize>::max()) return false;
+        bytes.resize(size_t(len));
+        if (!in.seekg(0) || !in.read(reinterpret_cast<char*>(bytes.data()),len)) return false;
         if (bytes.size() < 0x40 || bytes[0] != 'M' || bytes[1] != 'Z') return false;
         size_t pe = u32(0x3c);
         if (pe + 24 > bytes.size() || bytes[pe] != 'P' || bytes[pe + 1] != 'E') return false;
         size_t nsec = u16(pe + 6), opt_size = u16(pe + 20), opt = pe + 24;
-        if (opt + opt_size > bytes.size()) return false;
+        if (opt_size < 112 || opt + opt_size > bytes.size() || u16(pe + 4) != 0x8664 || u32(pe) != 0x4550) return false;
         uint16_t magic = u16(opt);
         bool plus = magic == 0x20b;
-        if (!plus && magic != 0x10b) return false;
+        if (!plus) return false;
         image_base = plus ? u64(opt + 24) : u32(opt + 28);
         size_t dd = opt + (plus ? 112 : 96);
         uint32_t ndd = u32(opt + (plus ? 108 : 92));
-        if (ndd > 0 && dd + 8 <= bytes.size()) {
+        if (ndd > 0 && opt_size >= 120) {
             export_dir_rva = u32(dd); export_size = u32(dd + 4);
             has_exports = export_dir_rva != 0 && export_size != 0;
         }
@@ -275,11 +280,15 @@ struct Decoder {
             out.mnem = M_LEA; out.count = 2; out.op[0] = reg_operand(reg, width); out.op[1] = rm;
             ip += at - start; return true;
         }
-        if (b == 0x85 || b == 0x89 || b == 0x8b || b == 0x2b || b == 0x03 ||
+        if (b == 0x01 || b == 0x29 || b == 0x85 || b == 0x89 || b == 0x8b || b == 0x2b || b == 0x03 ||
             b == 0x33 || b == 0x3b) {
             Operand rm; int reg;
             if (!decode_modrm(rex_r, rex_x, rex_b, width, rm, reg)) return fail();
             switch (b) {
+            case 0x01: case 0x29:
+                if (rm.kind != Operand::REG) return fail();
+                out.mnem = b == 0x01 ? M_ADD : M_SUB;
+                out.op[0] = rm; out.op[1] = reg_operand(reg, width); break;
             case 0x85: out.mnem = M_TEST; out.op[0] = rm; out.op[1] = reg_operand(reg, width); break;
             case 0x89: out.mnem = M_MOV; out.op[0] = rm; out.op[1] = reg_operand(reg, width); break;
             case 0x8b: out.mnem = M_MOV; out.op[0] = reg_operand(reg, width); out.op[1] = rm; break;
@@ -429,13 +438,17 @@ bool condition(const Flags& f, Mnem m, std::string& out) {
 bool compile_function(const char* name, const std::vector<uint8_t>& code, uint64_t ip, std::string& result) {
     Decoder dec(code, ip);
     std::vector<Instr> insns;
+    uint64_t last_target = ip;
     while (dec.at < code.size()) {
         Instr ins; bool stop = false;
-        if (!dec.decode_one(ins, stop)) break;
+        if (!dec.decode_one(ins, stop)) return false;
+        if (ins.mnem >= M_JMP && ins.mnem <= M_JBE && ins.op[0].imm > last_target)
+            last_target = ins.op[0].imm;
         insns.push_back(ins);
         if (insns.size() > 100000) return false;
+        if (ins.mnem == M_RET && ins.ip >= last_target) break;
     }
-    if (insns.empty()) return false;
+    if (insns.empty() || insns.back().mnem != M_RET || insns.back().ip < last_target) return false;
     std::vector<uint64_t> targets;
     for (const auto& ins : insns) {
         if (ins.mnem == M_JMP || (ins.mnem >= M_JE && ins.mnem <= M_JBE)) {
@@ -552,17 +565,24 @@ bool compile_function(const char* name, const std::vector<uint8_t>& code, uint64
 
 } // namespace
 
-int subnano_cpp_decompile(const char* path, const char* function, char* out, std::size_t cap) {
-    if (!path || !function || !out || cap == 0) return -1;
+bool subnano_cpp_text(const char* path, const char* function, std::string& text, uint64_t limit) try {
+    if (!path || !function) return false;
     Pe pe;
-    if (!pe.read(path)) return -1;
+    if (!pe.read(path,limit)) return false;
     uint32_t rva = 0;
-    if (!pe.export_rva(function, rva)) return -1;
+    if (!pe.export_rva(function,rva)) return false;
     uint64_t ip = 0;
     std::vector<uint8_t> code;
-    if (!pe.read_code(rva, ip, code)) return -1;
+    return pe.read_code(rva,ip,code) && compile_function(function,code,ip,text);
+} catch (const std::exception&) {
+    return false;
+}
+
+int subnano_cpp_decompile(const char* path, const char* function, char* out, std::size_t cap) {
+    if (!out || !cap) return -1;
     std::string text;
-    if (!compile_function(function, code, ip, text)) return -1;
+    if (!subnano_cpp_text(path,function,text,32ULL << 30) ||
+        text.size() > size_t(std::numeric_limits<int>::max())) return -1;
     if (text.size() + 1 > cap) return -1;
     std::memcpy(out, text.data(), text.size());
     out[text.size()] = '\0';

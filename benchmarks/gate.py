@@ -26,7 +26,6 @@ import time
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 FIXTURE_SOURCE = HERE / "fixture.c"
-DEFAULT_ZWORD = Path(r"C:\Users\G4mer\Desktop\RE\zword\bin\zword.exe")
 DEFAULT_STORE_ROOT = Path.home() / "zword"
 
 # name -> (arg types, vectors, uses output buffer)
@@ -295,7 +294,7 @@ def summarize(rows):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--zword", default=str(DEFAULT_ZWORD))
+    parser.add_argument("--zword", required=True)
     parser.add_argument("--original-label", default=None)
     parser.add_argument("--candidate", default=None)
     parser.add_argument("--implementation", action="append", default=[],
