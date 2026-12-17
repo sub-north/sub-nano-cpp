@@ -23,8 +23,15 @@ jobs:
             echo "Official Rust distribution manifest SHA256: $sum"
             python3 -c 'import tomllib,urllib.request; p=tomllib.load(open("channel-rust-1.98.1.toml","rb")); print("Rust distribution date",p["date"]); [print(n,(t:=p["pkg"][n]["target"]["x86_64-unknown-linux-gnu"])["xz_hash"],urllib.request.urlopen(urllib.request.Request(t["xz_url"],method="HEAD"),timeout=15).headers.get("Content-Length")) for n in ["rustc","rust-std","cargo"]]'
           } | tee official-rust-metadata.txt
+      - name: Download and verify official Cargo component
+        shell: bash
+        run: |
+          set -euo pipefail
+          readarray -t pkg < <(python3 -c 'import tomllib; p=tomllib.load(open("channel-rust-1.98.1.toml","rb"))["pkg"]["cargo"]["target"]["x86_64-unknown-linux-gnu"]; print(p["xz_url"]); print(p["xz_hash"])')
+          curl --fail --silent --show-error --location "${pkg[0]}" -o cargo-1.98.1-x86_64-unknown-linux-gnu.tar.xz
+          printf '%s  %s\n' "${pkg[1]}" cargo-1.98.1-x86_64-unknown-linux-gnu.tar.xz | sha256sum -c
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: official-rust-toolchain-metadata
-          path: official-rust-metadata.txt
+          name: official-rust-cargo-1.98.1
+          path: cargo-1.98.1-x86_64-unknown-linux-gnu.tar.xz
           retention-days: 1
