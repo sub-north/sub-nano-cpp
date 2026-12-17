@@ -20,6 +20,12 @@ jobs:
         with:
           python-version: '3.12'
       - run: "python -m pip install --only-binary=:all: Pillow==11.3.0"
+      - name: Install independent Ubuntu XA reference decoder
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffprobe -version
       - name: Authenticate separate Zword v0.2.3 comparison release
         if: runner.os == 'Windows'
         shell: pwsh
