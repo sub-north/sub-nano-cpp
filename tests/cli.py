@@ -23,10 +23,11 @@ class Cli(unittest.TestCase):
         cls.pe = cls.root/'example.dll'
         (cls.root/'example.c').write_text(FUNCTIONS)
         (cls.root/'example.def').write_text("EXPORTS\nsum\ndelta\ntriple\noutside\n")
-        for cmd in ['gcc -O2 -fno-asynchronous-unwind-tables -fno-stack-protector -c example.c',
-                    'objcopy -R .comment -O pe-x86-64 example.o example.obj',
+        for cmd in ['gcc -O2 -fcf-protection=branch -fno-asynchronous-unwind-tables -fno-stack-protector -c example.c',
+                    'objcopy -R .note.gnu.property -R .comment -O pe-x86-64 example.o example.obj',
                     'ld -mi386pep --dll --entry sum example.obj example.def -o example.dll']:
             sp.run(cmd.split(), cwd=cls.root, check=True, timeout=30)
+        sp.run(['objdump', '-d', '-j', '.text', cls.pe], check=True, timeout=10)
 
     def invoke(self,*args,success=True):
         p=sp.run([CLI,'decompile',*args],capture_output=True,timeout=10,cwd=self.root)

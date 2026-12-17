@@ -196,6 +196,14 @@ struct Decoder {
         stop = false;
         out = Instr{}; out.ip = ip;
         if (!avail(1)) return false;
+        // ENDBR64 is a control-flow marker at function entry. Keep its
+        // address in the stream without introducing an arithmetic effect.
+        if (avail(4) && u32(at) == 0xfa1e0ff3u) {
+            at += 4;
+            ip += 4;
+            out.mnem = M_NOP;
+            return true;
+        }
         size_t start = at;
         uint8_t rex_w = 0, rex_r = 0, rex_x = 0, rex_b = 0;
         uint8_t b = next();

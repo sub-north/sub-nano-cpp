@@ -71,6 +71,15 @@ its output. See `evidence/` for raw output and its PNG summary. Neither check
 runs the upstream Rust binary. For actual Windows donor comparisons supply
 `--zword` explicitly as below.
 
+### Inspect ZIP directories
+
+`subnano-cpp inspect example.zip --offset 0 --limit 100` emits JSON listing
+compressed and original sizes, directory flags, header offsets, compression
+method and declared CRC. This read-only path does not inflate entries, verify
+their contents or extract files. Supports single-disk ZIP32 with ASCII or
+flagged UTF-8 member names; no ZIP64 or legacy name encodings. The page
+limit is 1000. See [the parity ledger](docs/PARITY.md) for missing surfaces.
+
 ## Verification
 
 `benchmarks/gate.py` is the Windows x86-64 PE recompile-and-compare gate. For each of the six exported functions in `benchmarks/fixture.c` (`zAdd`, `zMix`, `zSumTo`, `zLoop`, `zSwitch`, `zStore`) it:

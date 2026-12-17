@@ -13,12 +13,12 @@ using an unmodified imported archive extracted with its original line endings.
 
 | Surface | Status |
 | --- | --- |
-| CLI | 154 top-level variants, **0 complete**, one partial, 153 absent |
+| CLI | 154 top-level variants, **0 complete**, two partial, 152 absent |
 | Runtime | Standalone C++20, no runtime upstream subprocess |
-| Partial implementation | Named export, x86-64 PE32+, basic integer operations, C-text emission |
+| Partial implementation | Named export, x86-64 PE32+, basic integer operations, C-text emission; ZIP32 directory inspection |
 | CLI controls | Line offset, whole-line byte budget, input cap; no PDB, persistent store or budget scheduler |
 | Unimplemented outputs | JSON, instruction evidence, source annotations, address lookup, paging metadata |
-| Other inputs | No ELF, Mach-O, managed bytecode, firmware or archive support |
+| Other inputs | No ELF, Mach-O, managed bytecode, firmware or general archive support (only single-disk ZIP32 listings) |
 | Other backends | No other donor architecture, MCP, emulator, side databases, or auxiliary executables |
 | Verification | See native CI artifacts for the tested revision. No inference beyond those tests. |
 | Actual upstream branch coverage / performance | Unknown; not inferred from source volume or fixture checks |

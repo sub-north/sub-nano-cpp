@@ -1,4 +1,5 @@
 #include "decompiler.hpp"
+#include "zip_listing.hpp"
 #include <charconv>
 #include <cstdio>
 #include <filesystem>
@@ -11,7 +12,8 @@ namespace {
 using View = std::string_view;
 struct Options {
     std::vector<const char*> operands;
-    std::size_t offset = 0, max_bytes = 256 * 1024;
+    bool inspect = false;
+    std::size_t limit = 100, offset = 0, max_bytes = 256 * 1024;
     std::uint64_t input_limit = 32ULL << 30;
 };
 
@@ -34,8 +36,9 @@ bool parse(int argc, char** argv, Options& opts) {
         auto sep = arg.find('=');
         View key = arg.substr(0, sep);
         if (!seen.insert(key).second) return false;
-        if (key == "--text" || key == "--no-pdb") {
-            if (sep != View::npos) return false;
+        if (opts.inspect && key != "--offset" && key != "--limit" && key != "--pe-detail") return false;
+        if (key == "--pe-detail" || key == "--text" || key == "--no-pdb") {
+            if (sep != View::npos || (key == "--pe-detail" && !opts.inspect)) return false;
             continue;
         }
         View value;
@@ -45,6 +48,8 @@ bool parse(int argc, char** argv, Options& opts) {
         if (value.empty()) return false;
         if (key == "--offset") {
             if (!number(value,opts.offset)) return false;
+        } else if (opts.inspect && key == "--limit") {
+            if (!number(value,opts.limit)) return false;
         } else if (key == "--max-bytes") {
             if (!number(value,opts.max_bytes) || !opts.max_bytes || opts.max_bytes > 1048576) return false;
         } else if (key == "--max-input-bytes") {
@@ -55,7 +60,7 @@ bool parse(int argc, char** argv, Options& opts) {
             if (!number(value,budget)) return false;
         } else if (key != "--store") return false;
     }
-    return opts.operands.size() == 2;
+    return opts.operands.size() == (opts.inspect ? 1u : 2u);
 }
 
 // Zword onecall.rs: count newline bytes and keep an oversized first line
@@ -81,24 +86,27 @@ bool page(View& text, const Options& opts) {
 int main(int argc, char** argv) try {
     const auto command = std::filesystem::path(argv[0]).stem().string();
     if (argc >= 2 && (View(argv[1]) == "--help" || View(argv[1]) == "-h" ||
-        (View(argv[1]) == "decompile" && argc == 3 && View(argv[2]) == "--help"))) {
+        ((View(argv[1]) == "decompile" || View(argv[1]) == "inspect") && argc == 3 && View(argv[2]) == "--help"))) {
         std::printf("Usage: %s decompile <PE> <FUNCTION> [--text] [--offset LINES] "
                     "[--max-bytes BYTES] [--max-input-bytes BYTES]\n"
                     "Compatibility only: --no-pdb --budget-ms MS --store PATH (no index)\n",command.c_str());
+        std::printf("       %s inspect <ZIP32> [--offset INDEX] [--limit COUNT]\n",command.c_str());
         return 0;
     }
     Options opts;
-    if (argc < 2 || View(argv[1]) != "decompile" || !parse(argc,argv,opts)) {
+    opts.inspect = argc >= 2 && View(argv[1]) == "inspect";
+    if (argc < 2 || (!opts.inspect && View(argv[1]) != "decompile") || !parse(argc,argv,opts)) {
         std::fprintf(stderr,"Usage: %s decompile <PE> <FUNCTION> [options]; see --help\n",command.c_str());
         return 2;
     }
     std::string text;
-    if (!subnano_cpp_text(opts.operands[0],opts.operands[1],text,opts.input_limit)) {
+    if (opts.inspect) text = listing::inspect(opts.operands[0],opts.offset,opts.limit);
+    else if (!subnano_cpp_text(opts.operands[0],opts.operands[1],text,opts.input_limit)) {
         std::fprintf(stderr,"subnano-cpp: could not decompile %s\n",opts.operands[1]);
         return 1;
     }
     View result(text);
-    if (!page(result,opts)) {
+    if (!opts.inspect && !page(result,opts)) {
         std::fputs("line offset is beyond the end of the artifact\n",stderr);
         return 1;
     }
