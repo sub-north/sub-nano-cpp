@@ -6,6 +6,9 @@ on:
 permissions: {}
 jobs:
   probe:
+    strategy:
+      matrix:
+        component: [rustc, rust-std]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -25,13 +28,15 @@ jobs:
           } | tee official-rust-metadata.txt
       - name: Download and verify official Cargo component
         shell: bash
+        env:
+          COMPONENT: ${{ matrix.component }}
         run: |
           set -euo pipefail
-          readarray -t pkg < <(python3 -c 'import tomllib; p=tomllib.load(open("channel-rust-1.98.1.toml","rb"))["pkg"]["cargo"]["target"]["x86_64-unknown-linux-gnu"]; print(p["xz_url"]); print(p["xz_hash"])')
-          curl --fail --silent --show-error --location "${pkg[0]}" -o cargo-1.98.1-x86_64-unknown-linux-gnu.tar.xz
-          printf '%s  %s\n' "${pkg[1]}" cargo-1.98.1-x86_64-unknown-linux-gnu.tar.xz | sha256sum -c
+          readarray -t pkg < <(python3 -c 'import os,tomllib; p=tomllib.load(open("channel-rust-1.98.1.toml","rb"))["pkg"][os.environ["COMPONENT"]]["target"]["x86_64-unknown-linux-gnu"]; print(p["xz_url"]); print(p["xz_hash"])')
+          curl --fail --silent --show-error --location "${pkg[0]}" -o ${COMPONENT}-1.98.1-x86_64-unknown-linux-gnu.tar.xz
+          printf '%s  %s\n' "${pkg[1]}" ${COMPONENT}-1.98.1-x86_64-unknown-linux-gnu.tar.xz | sha256sum -c
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: official-rust-cargo-1.98.1
-          path: cargo-1.98.1-x86_64-unknown-linux-gnu.tar.xz
+          name: official-rust-${{ matrix.component }}-1.98.1
+          path: ${{ matrix.component }}-1.98.1-x86_64-unknown-linux-gnu.tar.xz
           retention-days: 1
