@@ -34,6 +34,8 @@ def compare(root,work,candidate,gate,fixture,output,metadata,capture):
     save()
     sp.run([sys.executable,'tests/pe_delay_gate.py',metadata,capture,donor,output/'pe-dual-oracle.json'],
            cwd=root,check=True)
+    sp.run([sys.executable,'tests/macho_view_gate.py',metadata,donor,output/'macho-view-oracle.json'],
+           cwd=root,check=True)
     # Both binaries consume the SAME snapshot produced by the attested
     # release's ordinary import entry point. No user or deployed inputs.
     bridge_store = work / 'pe-export-oracle'
