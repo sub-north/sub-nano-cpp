@@ -34,6 +34,7 @@ def worker(work):
         sp.run([sys.executable, 'tests/macho_view_gate.py', metadata], check=True)
         sp.run([cursor], check=True)
         sp.run([sys.executable, 'tests/cli.py', exe], check=True)
+        sp.run([sys.executable, 'tests/shift_recompile.py', exe], check=True)
         sp.run([sys.executable, 'tests/xa_catalog.py', exe], check=True)
         sp.run([sys.executable, 'tests/xa_independent.py', exe], check=True)
         sp.run([sys.executable, 'tests/elf.py', exe], check=True)
@@ -81,6 +82,7 @@ def worker(work):
     sp.run([sys.executable, 'tests/static_archive.py', exe, 'Ar.test_pages'], check=True)
     gate.DEFAULT_STORE_ROOT = work / 'stores'
     fixture = gate.compile_fixture(vc, work / 'fixture')
+    sp.run([sys.executable, 'tests/shift_recompile.py', exe], check=True)
     metadata = work / 'pe-store-gate.exe'
     build = gate.run_batch([f'call "{vc}" >nul',
                             f'cl /nologo /O2 /MT /EHsc /std:c++20 /D_WIN32_WINNT=0x0A00 /Fe:"{metadata}" '

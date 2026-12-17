@@ -142,6 +142,7 @@ struct Pe {
 
 enum Mnem {
     M_MOV, M_LEA, M_XOR, M_TEST, M_CMP, M_ADD, M_SUB, M_INC, M_DEC, M_IMUL,
+    M_AND, M_OR, M_SHL, M_SHR, M_SAR,
     M_JMP, M_JE, M_JNE, M_JL, M_JLE, M_JG, M_JGE, M_JA, M_JAE, M_JB, M_JBE,
     M_CMOVE, M_CMOVNE, M_CMOVL, M_CMOVLE, M_CMOVG, M_CMOVGE, M_RET, M_NOP
 };
@@ -237,9 +238,11 @@ struct Decoder {
         }
         size_t start = at;
         uint8_t rex_w = 0, rex_r = 0, rex_x = 0, rex_b = 0;
+        bool operand16 = false;
         uint8_t b = next();
         for (;;) {
             if (b == 0x66) {
+                operand16 = true;
                 if (!avail(1)) return false;
                 b = next();
                 continue;
@@ -313,6 +316,49 @@ struct Decoder {
             }
             return fail();
         }
+        if (b == 0xc1 || b == 0xd1 || b == 0xd3) {
+            Operand rm; int ext;
+            if (operand16 || !decode_modrm(rex_r,rex_x,rex_b,width,rm,ext) || rm.kind!=Operand::REG)
+                return fail();
+            ext &= 7;
+            if (ext==4) out.mnem=M_SHL;
+            else if (ext==5) out.mnem=M_SHR;
+            else if (ext==7) out.mnem=M_SAR;
+            else return fail();
+            Operand count=imm_operand(1);
+            if (b==0xc1) {
+                if (!avail(1)) return fail();
+                count=imm_operand(next());
+            } else if (b==0xd3) {
+                // Only low five/six bits of CL are consumed, so reading ECX
+                // before masking reproduces exactly the architected count.
+                count=reg_operand(1,32);
+            }
+            out.count=2; out.op[0]=rm; out.op[1]=count;
+            ip+=at-start; return true;
+        }
+        if (b==0x21 || b==0x23 || b==0x09 || b==0x0b) {
+            Operand rm; int reg;
+            if (operand16 || !decode_modrm(rex_r,rex_x,rex_b,width,rm,reg) || rm.kind!=Operand::REG)
+                return fail();
+            const auto other=reg_operand(reg,width);
+            const bool reg_first=b==0x23 || b==0x0b;
+            out.mnem=(b==0x21 || b==0x23) ? M_AND : M_OR;
+            out.count=2;
+            out.op[0]=reg_first ? other : rm;
+            out.op[1]=reg_first ? rm : other;
+            ip+=at-start; return true;
+        }
+        if (b==0x25 || b==0x0d) {
+            if (operand16 || !avail(4)) return fail();
+            const uint64_t value=uint64_t(int64_t(int32_t(u32(at))));
+            at+=4;
+            out.mnem=b==0x25 ? M_AND : M_OR;
+            out.count=2;
+            out.op[0]=reg_operand(0,width);
+            out.op[1]=imm_operand(value);
+            ip+=at-start; return true;
+        }
         if (b == 0x8d) {
             Operand rm; int reg;
             if (!decode_modrm(rex_r, rex_x, rex_b, width, rm, reg) || rm.kind != Operand::MEM) return fail();
@@ -363,6 +409,8 @@ struct Decoder {
             if (ext == 0) out.mnem = M_ADD;
             else if (ext == 5) out.mnem = M_SUB;
             else if (ext == 7) out.mnem = M_CMP;
+            else if (!operand16 && rm.kind==Operand::REG && (ext==1 || ext==4))
+                out.mnem=ext==1 ? M_OR : M_AND;
             else return fail();
             out.count = 2; out.op[0] = rm; out.op[1] = imm_operand(imm);
             ip += at - start; return true;
@@ -488,6 +536,14 @@ bool compile_function(const char* name, const std::vector<uint8_t>& code, uint64
         if (ins.mnem == M_RET && ins.ip >= last_target) break;
     }
     if (insns.empty() || insns.back().mnem != M_RET || insns.back().ip < last_target) return false;
+    bool typed_bits=false, control=false;
+    for (const auto& ins:insns) {
+        if (ins.mnem>=M_AND && ins.mnem<=M_SAR) typed_bits=true;
+        if (ins.mnem>=M_JMP && ins.mnem!=M_NOP && ins.mnem!=M_RET) control=true;
+    }
+    // Do not guess shift-dependent flags (including the count-zero case)
+    // or consume flags across joins until the width-aware CFG is in place.
+    if (typed_bits && control) return false;
     std::vector<uint64_t> targets;
     for (const auto& ins : insns) {
         if (ins.mnem == M_JMP || (ins.mnem >= M_JE && ins.mnem <= M_JBE)) {
@@ -532,6 +588,32 @@ bool compile_function(const char* name, const std::vector<uint8_t>& code, uint64
             std::string expr = d.bits == 32 ? "(uint32_t)((uint32_t)(" + left + ") ^ (uint32_t)(" + right + "))" : "(" + left + " ^ " + right + ")";
             out << "    " << set_reg(d, expr) << "\n";
             flags = Flags{}; flags.kind = Flags::ZERO; flags.reg = d.reg; flags.bits = d.bits;
+            break;
+        }
+        case M_AND: case M_OR: {
+            const Operand& d=op(0);
+            const std::string type=d.bits==64 ? "uint64_t" : "uint32_t";
+            const std::string sign=ins.mnem==M_AND ? "&" : "|";
+            const std::string expr="("+type+")(("+type+")("+reg_expr(d)+") "+sign+
+                                   " ("+type+")("+operand_expr(op(1))+"))";
+            out<<"    "<<set_reg(d,expr)<<"\n";
+            flags=Flags{};
+            break;
+        }
+        case M_SHL: case M_SHR: case M_SAR: {
+            const Operand& d=op(0);
+            const std::string type=d.bits==64 ? "uint64_t" : "uint32_t";
+            const std::string mask=d.bits==64 ? "63u" : "31u";
+            const std::string value="(("+type+")("+reg_expr(d)+"))";
+            const std::string count="((uint32_t)("+operand_expr(op(1))+") & "+mask+")";
+            std::string expr="("+value+(ins.mnem==M_SHL ? " << " : " >> ")+count+")";
+            if (ins.mnem==M_SAR) {
+                const std::string all="(("+type+")"+(d.bits==64 ? "0xffffffffffffffffULL" : "0xffffffffu")+")";
+                const std::string high="("+value+" >> "+mask+")";
+                expr="("+expr+" | ((("+type+")0 - "+high+") & ("+all+" ^ ("+all+" >> "+count+"))))";
+            }
+            out<<"    "<<set_reg(d,"("+type+")("+expr+")")<<"\n";
+            flags=Flags{};
             break;
         }
         case M_TEST: case M_CMP: {
