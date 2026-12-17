@@ -57,14 +57,15 @@ Handle private_store(const std::filesystem::path& path,PSID user) {
         throw std::runtime_error("capture store must have a private owner-only DACL");
     return guard;
 }
-bool rename_new(HANDLE draft,HANDLE dest,const std::wstring& leaf) {
-    const auto bytes=leaf.size()*sizeof(wchar_t);
+bool rename_new(HANDLE draft,const std::filesystem::path& destination) {
+    const auto& name=destination.native();
+    const auto bytes=name.size()*sizeof(wchar_t);
     std::vector<unsigned char> storage(sizeof(FILE_RENAME_INFO)+bytes);
     auto info=reinterpret_cast<FILE_RENAME_INFO*>(storage.data());
     info->ReplaceIfExists=FALSE;
-    info->RootDirectory=dest;
+    info->RootDirectory=nullptr;
     info->FileNameLength=static_cast<DWORD>(bytes);
-    std::memcpy(info->FileName,leaf.data(),bytes);
+    std::memcpy(info->FileName,name.data(),bytes);
     if (SetFileInformationByHandle(draft,FileRenameInfo,info,static_cast<DWORD>(storage.size()))) return true;
     const DWORD error=GetLastError();
     if (error==ERROR_ALREADY_EXISTS || error==ERROR_FILE_EXISTS || error==ERROR_ACCESS_DENIED) return false;
@@ -112,11 +113,13 @@ void publish(const std::filesystem::path& root,const snapshot::Id& id,const std:
     readonly.FileAttributes=FILE_ATTRIBUTE_READONLY;
     if (!SetFileInformationByHandle(draft.get(),FileBasicInfo,&readonly,sizeof readonly))
         throw std::runtime_error("capture readonly seal failed");
-    const auto dest=object.ancestors.back().get();
-    if (rename_new(draft.get(),dest,L"input.bin")) { committed=true; return; }
+    // The Win32 API rejected its relative RootDirectory form on this runner.
+    // Use its documented fully-qualified form, with ALL guarded ancestor
+    // handles and the ACL checked, and never overwrite the destination.
+    if (rename_new(draft.get(),object.path/L"input.bin")) { committed=true; return; }
     // Existing canonical content must never be changed. Retry only as a new
     // name within the same already-held private directory.
-    if (!rename_new(draft.get(),dest,L"input-"+pid+L".bin"))
+    if (!rename_new(draft.get(),object.path/(L"input-"+pid+L".bin")))
         throw std::runtime_error("snapshot no-replace repair refused");
     committed=true;
 }
