@@ -35,6 +35,7 @@ def worker(work):
         sp.run([cursor], check=True)
         sp.run([sys.executable, 'tests/cli.py', exe], check=True)
         sp.run([sys.executable, 'tests/xa_catalog.py', exe], check=True)
+        sp.run([sys.executable, 'tests/xa_independent.py', exe], check=True)
         sp.run([sys.executable, 'tests/elf.py', exe], check=True)
         sp.run([sys.executable, 'tests/archive.py', exe], check=True)
         sp.run([sys.executable, 'tests/static_archive.py', exe, 'Ar.test_pages'], check=True)

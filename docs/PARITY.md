@@ -61,26 +61,47 @@ Optional read-only donor checks:
 
 Both need unmodified original fixture files. ELF uses GNU readelf.
 
-### Shared PE address map
+### Release boundary (public main versus experimental branch)
 
-The C++ decompile entry point uses a sealed map based on pinned donor
-`src/pe_metadata.rs` (`Pe::parse`, `mapped`, `map`). Headers and section
-ranges are validated in both RVA and file coordinates, sorted independent of
-table order, and looked up with explicit remaining file-backed extent. The
-map is reusable independently of the existing x86-64 decompile decoder:
-PE header parser → address map → byte ranges → export/import metadata →
-CLI pages. The map itself does not make any new upstream command available.
-The shared typed export records and cursor from `scan_exports` now feed
-named decompile lookup. The next milestone is authenticated snapshot
-resolution and CLI JSON for `pe-exports`; neither is implemented here.
-PE32 is not exposed through the current decompile entry point.
+Baseline public main `bf842ce606a726c84e63bde2c8265f939e6c9476` runs only its
+limited native `decompile` frontend. It does not launch stock Zword or
+another Sub Nano binary. The parity branch also has no runtime fallback:
+supported cases run natively; unsupported cases fail or remain behind a
+test-only executable. There is no fallback to remove in this C++ repo.
+A downstream tool may still need stock Zword for routes this branch lacks.
 
-The snapshot binding primitive validates the pinned store's lowercase SHA-256
-ID syntax, applies a byte cap, checks the hash from a trusted provider, and
-hands the consumer those same verified bytes rather than reopening a path.
-The Linux primitive test uses OpenSSL to check a known digest; OpenSSL is not a
-new runtime dependency. PE export JSON is separately checked against the pinned
-`PePage<PeExport>` schema. Still needed: secure per-platform opening of store
-candidates (canonical and repair), native SHA-256 provider wiring, production
-parser integration, and exact pinned CLI differential proof. No new CLI
-command is claimed or exposed.
+| Read-only surface | Candidate boundary | Release blocker |
+| --- | --- | --- |
+| `inspect-xa-audio PATH` | First candidate for replacing an external stock invocation: single saved extent, exact catalog JSON and supported/non-supported media outcomes; no store, network, subprocess fallback or decoder | Exact retained-donor executable not tested, malformed/OS/CLI cases not exhaustive, no production approval |
+| `inspect PATH` | ZIP32, static ar/COFF records, bounded ELF/Mach-O object metadata | Stock supports many more artifact families, and these are not interchangeable for unknown formats; no ZIP64 or generic extraction |
+| `decompile` | Named x86-64 PE arithmetic fixture; user-facing paging verified only in this slice | Missing broad instructions, input types and actual upstream stores, modes and outputs; no full decompile compatibility |
+| `pe-imports`, `pe-delay-imports`, `pe-exports` | Private runner: held content-hash binding, ordinary/delay table pages and internal preferred-VA index | No production command or stock-pinned parity. Cross-tag v0.2.3 adds `target_address` in export records. Legacy/ordinal/bound and all error cases not proved |
+| `macho-slice-select`, `macho-slice-bytes` | Private runner: clean capture/publish/read chain for plain x86-64 and ARM64 dylibs, same content IDs as attested v0.2.3 | Broader thin-image validation, ARMv7, arm64e, executable entry/encryption/layout paths, and exact pinned executable comparison missing |
+| Other pinned commands | Not implemented or not mapped to a supported user-facing route | Do not claim coverage based on internal helpers or common fixtures |
+
+Coverage denominator remains 154 in the retained donor CLI; none are claimed
+fully proved against that binary. Test-only helpers do not turn unsupported
+public commands into supported commands.
+
+### First candidate: XA catalog, not playback or decoding
+
+Two independent comparison layers are separate from the pinned-source unit
+assertions. CI checks the attested public **v0.2.3** stock binary (the retained
+development import is a different pin). On Ubuntu, an independent FFmpeg
+decoder reads freshly generated nonzero XA residuals wrapped as raw mode-2
+sectors; the candidate reads the same sector bodies. Compare stream
+membership, channel/sample-rate identification, decoded sample-frame counts
+for 37.8 kHz stereo, and candidate refusal of stereo 18.9 kHz and mono
+layouts. FFmpeg's broader codec support is not inherited by this catalog.
+This is not a corpus of records from commercial media and is not a proof of
+file-system error equivalence.
+
+Before any defaulting, run the attested exact-pinned donor CLI and candidate
+in separate clean directories on the same checksummed corpus. Include
+independent FFmpeg probes, pinned tests, and a hash-pinned licensed set of
+ordinary saved extents. Require exact normalized JSON, exit and stdout/stderr
+channels for supported, malformed, unsupported, missing, inaccessible, and
+changed inputs, with no decoder writes or fallback. Confirm repeated latency
+on checksummed sizes including the work cap and record CPU/RAM and executable
+identity; do not substitute previous PE timings. Keep any routing integration
+opt-in until the exact executable comparison is independently accepted.
