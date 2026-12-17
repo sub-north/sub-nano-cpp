@@ -3,6 +3,7 @@
 #include "pe_exports.hpp"
 #include "pe_export_json.hpp"
 #include "pe_verified_export.hpp"
+#include "pe_imports.hpp"
 
 #include <cstdint>
 #include <cstring>
@@ -19,7 +20,9 @@ struct Pe {
     std::vector<uint8_t> bytes;
     uint64_t image_base = 0;
     pe_address::Map addresses{0};
-    uint32_t export_dir_rva = 0, export_size = 0;
+    uint32_t export_dir_rva = 0, export_size = 0, import_rva = 0, import_size = 0;
+    unsigned thunk_size=0;
+    bool delay_imports=false;
 
     uint16_t u16(size_t off) const { return uint16_t(bytes.at(off)) | (uint16_t(bytes.at(off + 1)) << 8); }
     uint32_t u32(size_t off) const {
@@ -50,12 +53,18 @@ struct Pe {
         if ((magic != 0x10b && !plus) || (require_x64 && (!plus || u16(pe + 4) != 0x8664))) return false;
         const size_t dirs = plus ? 112 : 96;
         if (opt_size < dirs) throw std::runtime_error("truncated PE optional header");
+        thunk_size=plus ? 8u : 4u;
         image_base = plus ? u64(opt + 24) : u32(opt + 28);
         size_t dd = opt + dirs;
         uint32_t ndd = u32(opt + (plus ? 108 : 92));
         if (ndd > 0 && opt_size >= dirs + 8) {
             export_dir_rva = u32(dd); export_size = u32(dd + 4);
         }
+        if (ndd>1 && opt_size>=dirs+16) {
+            import_rva=u32(dd+8); import_size=u32(dd+12);
+        }
+        if (ndd>13 && opt_size>=dirs+112)
+            delay_imports=(u32(dd+104)|u32(dd+108))!=0;
         size_t table = opt + opt_size;
         const auto header_size = u32(opt + 60);
         if (pe < 64 || nsec > 96 || table + nsec * 40 > header_size ||
@@ -77,6 +86,8 @@ struct Pe {
             throw std::runtime_error("PE metadata range exceeds file-backed mapping");
         return location->file;
     }
+    uint64_t available(uint32_t rva) const { return addresses.find(rva)->available; }
+    uint64_t get64(uint64_t off) const { return u64(size_t(off)); }
     uint32_t get32(uint64_t off) const { return u32(size_t(off)); }
     uint16_t get16(uint64_t off) const { return u16(size_t(off)); }
     std::optional<uint64_t> target_file(uint32_t rva) const {
@@ -635,4 +646,26 @@ std::string pe_verified_export(snapshot::VerifiedBytes&& verified, uint64_t offs
         page.next_offset.reset();
     }
     return pe_exports::json(page,offset,limit,status);
+}
+
+std::string pe_verified_import(snapshot::VerifiedBytes&& verified, uint64_t offset, size_t limit) {
+    if (!limit || limit > 256) throw std::invalid_argument("PE page limit must be in 1..=256");
+    Pe pe;
+    pe.bytes=std::move(verified).take();
+    pe_imports::Page page;
+    std::string_view status="complete";
+    try {
+        if (!pe.parse(false)) {
+            status="unsupported";
+            page.diagnostic="expected a PE32 or PE32+ image";
+        } else {
+            pe_imports::scan(pe,pe.import_rva,pe.import_size,pe.thunk_size,pe.delay_imports,offset,limit,page);
+            if (!page.diagnostic.empty()) status="partial";
+        }
+    } catch (const std::runtime_error& e) {
+        status=page.records.empty() ? "malformed" : "partial";
+        page.diagnostic=e.what();
+        page.next_offset.reset();
+    }
+    return pe_imports::json(page,offset,limit,status);
 }

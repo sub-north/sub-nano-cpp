@@ -90,7 +90,11 @@ def worker(work):
                             f'"{ROOT / "tests/capture_test_fixture_windows.cpp"}" bcrypt.lib advapi32.lib'], cwd=work)
     print(build.stdout,build.stderr,flush=True)
     build.check_returncode()
-    sp.run([sys.executable, 'tests/pe_msvc_store.py', metadata, capture, fixture, *gate.TARGETS], check=True)
+    import_report = work / 'fixture-imports.txt'
+    inspect = gate.run_batch([f'call "{vc}" >nul',
+                              f'dumpbin /imports "{fixture}" > "{import_report}"'], cwd=work)
+    inspect.check_returncode()
+    sp.run([sys.executable, 'tests/pe_msvc_store.py', metadata, capture, fixture, import_report, *gate.TARGETS], check=True)
     rows, _ = gate.check_behavior(vc, fixture, exe, work, work / 'roundtrip')
     (EVIDENCE / 'vectors.json').write_text(json.dumps(rows,indent=2)+'\n')
     for row in rows:

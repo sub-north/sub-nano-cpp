@@ -6,7 +6,7 @@ import subprocess as sp
 import sys
 import tempfile
 
-exe, capture_exe, source, *expected = sys.argv[1:]
+exe, capture_exe, source, reference, *expected = sys.argv[1:]
 dll = Path(source).read_bytes()
 digest = hashlib.sha256(dll).hexdigest()
 with tempfile.TemporaryDirectory() as work:
@@ -61,6 +61,29 @@ with tempfile.TemporaryDirectory() as work:
     alternate.chmod(0o600)
     alternate.write_bytes(b"wrong alternate")
     assert read(0,256) == full
+    import_report=Path(reference).read_text(errors='replace')
+    imports=json.loads(sp.check_output([exe,store,digest,"0","256","imports"]))
+    assert imports["status"] == "complete" and imports["records"]
+    assert imports["next_offset"] is None
+    for row in imports["records"]:
+        for field in ('library','name'):
+            value=row[field]
+            if value is None:
+                continue
+            text,off=value['text'],value['file_offset']
+            assert dll[off:off+len(text)+1] == text.encode('ascii')+b'\0'
+            assert text.casefold() in import_report.casefold(),text
+        off=row['lookup_file_offset']
+        assert int.from_bytes(dll[off:off+8],'little')==row['lookup_value']
+    cursor=0
+    by_one=[]
+    while cursor is not None:
+        page=json.loads(sp.check_output([exe,store,digest,str(cursor),"1","imports"]))
+        by_one.extend(page['records'])
+        assert page['next_offset'] is None or page['next_offset']>cursor
+        cursor=page['next_offset']
+    assert by_one==imports['records']
+    print(f"MSVC real consumer metadata: {len(by_one)} imports cross-checked with dumpbin and exact file offsets")
     canonical.write_bytes(b"wrong canonical")
     failed = sp.run([exe,store,digest,"0","1"],capture_output=True)
     assert failed.returncode != 0 and not failed.stdout

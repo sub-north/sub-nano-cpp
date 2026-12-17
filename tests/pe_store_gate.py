@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory() as work:
     for line in (
         "gcc -O2 -fno-asynchronous-unwind-tables -c base.c",
         "objcopy -R .comment -O pe-x86-64 base.o base.obj",
-        "ld -mi386pep --dll --entry sum base.obj base.def -o base.dll",
+        "ld -mi386pep --dll --entry sum base.obj base.def --out-implib base-import.a -o base.dll",
     ):
         sp.run(line.split(), cwd=root, check=True)
     data = root.joinpath("base.dll").read_bytes()
@@ -61,3 +61,28 @@ with tempfile.TemporaryDirectory() as work:
     proc = sp.run([gate,store,digest,"0","1"],capture_output=True,check=False)
     assert proc.returncode != 0 and not proc.stdout
     print("Integrated held snapshot → SHA-256 → PE records → four JSON pages: PASS")
+
+    (root/'consumer.c').write_text(
+        "__attribute__((ms_abi,dllimport)) unsigned sum(unsigned a,unsigned b);\n"
+        "__attribute__((ms_abi)) unsigned consume(unsigned a,unsigned b){return sum(a,b);}\n")
+    for line in ("gcc -O2 -fno-asynchronous-unwind-tables -c consumer.c",
+                 "objcopy -R .comment -O pe-x86-64 consumer.o consumer.obj",
+                 "ld -mi386pep --dll --entry consume consumer.obj base-import.a -o consumer.dll"):
+        sp.run(line.split(),cwd=root,check=True)
+    consumer=(root/'consumer.dll').read_bytes()
+    consumer_id=hashlib.sha256(consumer).hexdigest()
+    (root/'fixture.dll').unlink()
+    (root/'fixture.dll').write_bytes(consumer)
+    assert sp.check_output([importer,root],text=True).strip()==consumer_id
+    page=json.loads(sp.check_output([gate,store,consumer_id,'0','32','imports']))
+    assert page['status']=='complete' and page['next_offset'] is None
+    assert len(page['records'])==1
+    row=page['records'][0]
+    assert row['name']['text']=='sum' and row['ordinal'] is None
+    expected=sp.check_output(['objdump','-p',root/'consumer.dll'],text=True)
+    assert 'DLL Name: '+row['library']['text'] in expected
+    assert any(line.split() and line.split()[-1]=='sum' for line in expected.splitlines())
+    name=row['name']['file_offset']
+    assert consumer[name:name+4]==b'sum\0'
+    assert int.from_bytes(consumer[row['lookup_file_offset']:row['lookup_file_offset']+8],'little')==row['lookup_value']
+    print('GNU-linked real consumer: foreign-library name, import name, and file/thunk provenance passed objdump cross-check')
