@@ -1,5 +1,6 @@
 """Benign compiler-generated integer bit operations vs recompiled C."""
 import ctypes as ct
+import _ctypes
 import itertools
 import os
 from pathlib import Path
@@ -35,7 +36,7 @@ def compile_source(source,library,optimize,windows):
         sp.run(['gcc','-O2' if optimize else '-O0','-Wall','-Werror=return-type',
                 '-fPIC','-shared',source,'-o',library],check=True,timeout=45)
 
-with tempfile.TemporaryDirectory() as directory:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=os.name=='nt') as directory:
     root=Path(directory)
     windows=os.name=='nt'
     ext='.dll' if windows else '.so'
@@ -77,6 +78,12 @@ with tempfile.TemporaryDirectory() as directory:
             count+=1
         total+=count
         print(name,count,'PASS',flush=True)
+        if windows:
+            del actual
+            _ctypes.FreeLibrary(handle._handle)
     refused=sp.run([EXE,'decompile',pe,'choose_shift','--text'],capture_output=True,timeout=15)
     assert refused.returncode and not refused.stdout and refused.stderr,refused
+    if windows:
+        del expected
+        _ctypes.FreeLibrary(library._handle)
     print(f'Scalar shifts/bitwise: {total} differential vectors; shift-dependent control flow refused')

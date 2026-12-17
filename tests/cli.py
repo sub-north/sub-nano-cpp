@@ -13,7 +13,7 @@ FUNCTIONS = '''
 __attribute__((ms_abi)) uint32_t sum(uint32_t a, uint32_t b) { return a+b; }
 __attribute__((ms_abi)) uint32_t delta(uint32_t a, uint32_t b) { return a-b; }
 __attribute__((ms_abi)) uint32_t triple(uint32_t a, uint32_t b) { return a+a*2+b; }
-__attribute__((ms_abi)) uint32_t outside(uint32_t a, uint32_t b) { return (a+b)/7; }
+__attribute__((ms_abi)) uint32_t outside(uint32_t a, uint32_t b) { return a/(b|1u); }
 '''
 class Cli(unittest.TestCase):
     @classmethod
