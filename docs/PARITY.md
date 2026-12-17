@@ -70,6 +70,7 @@ table order, and looked up with explicit remaining file-backed extent. The
 map is reusable independently of the existing x86-64 decompile decoder:
 PE header parser → address map → byte ranges → export/import metadata →
 CLI pages. The map itself does not make any new upstream command available.
-The next milestone is export records and cursor semantics in
-`scan_exports`, then authenticated snapshot resolution for `pe-exports`.
+The shared typed export records and cursor from `scan_exports` now feed
+named decompile lookup. The next milestone is authenticated snapshot
+resolution and CLI JSON for `pe-exports`; neither is implemented here.
 PE32 is not exposed through the current decompile entry point.

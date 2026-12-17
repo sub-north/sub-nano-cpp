@@ -20,6 +20,10 @@ def worker(work):
         exe = work / 'subnano-cpp'
         sp.run(['g++', '-std=c++20', '-O2', '-Wall', '-Wextra', 'src/decompiler.cpp',
                 'src/subnano-cpp.cpp', '-o', exe], check=True)
+        cursor = str(Path(exe).with_name('pe-export-cursor'))
+        sp.run(['g++', '-std=c++20', '-O2', '-Wall', '-Wextra', 'tests/pe_exports.cpp',
+                '-o', cursor], check=True)
+        sp.run([cursor], check=True)
         sp.run([sys.executable, 'tests/cli.py', exe], check=True)
         sp.run([sys.executable, 'tests/xa_catalog.py', exe], check=True)
         sp.run([sys.executable, 'tests/elf.py', exe], check=True)

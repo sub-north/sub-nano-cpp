@@ -23,7 +23,7 @@ class Cli(unittest.TestCase):
         cls.root = Path(d.name)
         cls.pe = cls.root/'example.dll'
         (cls.root/'example.c').write_text(FUNCTIONS)
-        (cls.root/'example.def').write_text("EXPORTS\nsum\ndelta\ntriple\noutside\nodd-name=sum\n")
+        (cls.root/'example.def').write_text("EXPORTS\nsum\ndelta\ntriple\noutside\nodd-name=sum\nordinal-only=delta @200 NONAME\nforwarded=other.destination\nsum_alias=sum\n")
         for cmd in ['gcc -O2 -fcf-protection=branch -fno-asynchronous-unwind-tables -fno-stack-protector -c example.c',
                     'objcopy -R .note.gnu.property -R .comment -O pe-x86-64 example.o example.obj',
                     'ld -mi386pep --dll --entry sum example.obj example.def -o example.dll']:
@@ -54,6 +54,13 @@ class Cli(unittest.TestCase):
                 for a in [0,1,0x7fffffff,0x80000000,0xffffffff,*range(0,5000,79)]:
                     for b in (0,1,17,0x80000000,0xffffffff):
                         self.assertEqual(fn(a,b,0,0)&0xffffffff,expected(a,b)&0xffffffff)
+
+    def test_export_kinds(self):
+        # Named alias shares the target bytes; forwarding metadata is not code.
+        body = self.invoke(self.pe, 'sum_alias', '--text')
+        self.assertIn(b'sum_alias', body)
+        self.invoke(self.pe, 'forwarded', '--text', success=False)
+        self.invoke(self.pe, 'ordinal-only', '--text', success=False)
 
     def test_mapping_contract(self):
         original = self.pe.read_bytes()

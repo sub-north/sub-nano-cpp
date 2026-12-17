@@ -1,5 +1,6 @@
 #include "decompiler.hpp"
 #include "pe_address_map.hpp"
+#include "pe_exports.hpp"
 
 #include <cstdint>
 #include <cstring>
@@ -16,7 +17,6 @@ struct Pe {
     std::vector<uint8_t> bytes;
     uint64_t image_base = 0;
     pe_address::Map addresses{0};
-    bool has_exports = false;
     uint32_t export_dir_rva = 0, export_size = 0;
 
     uint16_t u16(size_t off) const { return uint16_t(bytes.at(off)) | (uint16_t(bytes.at(off + 1)) << 8); }
@@ -48,7 +48,6 @@ struct Pe {
         uint32_t ndd = u32(opt + (plus ? 108 : 92));
         if (ndd > 0 && opt_size >= 120) {
             export_dir_rva = u32(dd); export_size = u32(dd + 4);
-            has_exports = export_dir_rva != 0 && export_size != 0;
         }
         size_t table = opt + opt_size;
         const auto header_size = u32(opt + 60);
@@ -63,36 +62,47 @@ struct Pe {
         addresses.seal();
         return true;
     }
-    bool rva_to_off(uint32_t rva, size_t& off, size_t extent = 1) const {
+    uint64_t map(uint32_t rva, uint64_t extent) const {
         const auto location = addresses.find(rva);
-        if (!rva || !location || extent > location->available) return false;
-        off = size_t(location->file);
-        return true;
+        if (!rva) throw std::runtime_error("missing PE metadata RVA");
+        if (!location) throw std::runtime_error("unmapped PE metadata RVA");
+        if (extent > location->available)
+            throw std::runtime_error("PE metadata range exceeds file-backed mapping");
+        return location->file;
+    }
+    uint32_t get32(uint64_t off) const { return u32(size_t(off)); }
+    uint16_t get16(uint64_t off) const { return u16(size_t(off)); }
+    std::optional<uint64_t> target_file(uint32_t rva) const {
+        if (auto location = addresses.find(rva)) return location->file;
+        return {};
+    }
+    pe_exports::Text ascii(uint32_t rva, uint64_t maximum) const {
+        const auto offset = map(rva,1);
+        const auto bound = std::min({addresses.find(rva)->available,maximum,uint64_t(1024)});
+        std::string text;
+        for (uint64_t i=0; i<bound; ++i) {
+            const auto value = bytes[size_t(offset+i)];
+            if (!value && !text.empty()) return {text,offset};
+            if (!value) break;
+            if (value>127) throw std::runtime_error("non-ASCII PE metadata string");
+            text += char(value);
+        }
+        throw std::runtime_error("invalid or overlong PE string");
     }
     bool export_rva(const char* name, uint32_t& result) const {
-        if (!has_exports) return false;
-        size_t dir; if (!rva_to_off(export_dir_rva, dir) || dir + 40 > bytes.size()) return false;
-        uint32_t nnames = u32(dir + 24), funcs = u32(dir + 28), names = u32(dir + 32), ords = u32(dir + 36);
-        for (uint32_t i = 0; i < nnames; ++i) {
-            size_t at, name_at; uint32_t name_rva, func_rva;
-            if (!rva_to_off(names, at) || at + i * 4 + 4 > bytes.size()) return false;
-            name_rva = u32(at + i * 4);
-            if (!rva_to_off(name_rva, name_at)) return false;
-            size_t end = name_at;
-            while (end < bytes.size() && bytes[end]) ++end;
-            std::string candidate(reinterpret_cast<const char*>(bytes.data() + name_at), end - name_at);
-            if (candidate == name) {
-                size_t fn_at, ord_at;
-                uint16_t ordinal;
-                if (!rva_to_off(funcs, fn_at) || !rva_to_off(ords, ord_at)) return false;
-                if (ord_at + i * 2 + 2 > bytes.size() || fn_at + (size_t)u16(ord_at + i * 2) * 4 + 4 > bytes.size()) return false;
-                ordinal = u16(ord_at + i * 2);
-                func_rva = u32(fn_at + (size_t)ordinal * 4);
-                result = func_rva;
-                return true;
-            }
+        uint64_t offset=0;
+        for (;;) {
+            pe_exports::Page page;
+            pe_exports::scan(*this,export_dir_rva,export_size,offset,256,page);
+            for (const auto& record : page.records)
+                if (record.name && record.name->text == name) {
+                    if (record.forwarder) return false;
+                    result = record.target_rva;
+                    return true;
+                }
+            if (!page.next_offset) return false;
+            offset = *page.next_offset;
         }
-        return false;
     }
     bool read_code(uint32_t rva, uint64_t& ip, std::vector<uint8_t>& code) const {
         const auto location = addresses.find(rva);
