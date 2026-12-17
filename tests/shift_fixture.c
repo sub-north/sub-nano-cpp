@@ -57,7 +57,7 @@ __asm__(
 "other_flags:\n"
 " mov %edx,%eax\n"
 " shl %cl,%eax\n"
-" cmp %r8d,%eax\n"
+" cmp $0,%eax\n"
 " cmovl %r9d,%eax\n"
 " ret\n"
 );

@@ -782,7 +782,9 @@ bool compile_function(const char* name, const std::vector<uint8_t>& code, uint64
         }
         case M_CMOVE: case M_CMOVNE: case M_CMOVL: case M_CMOVLE: case M_CMOVG: case M_CMOVGE: {
             std::string cond;
-            if (!condition(flags, ins.mnem, cond)) return false;
+            if (modeled_join) {
+                cond=ins.mnem==M_CMOVE ? "zf" : "!zf";
+            } else if (!condition(flags, ins.mnem, cond)) return false;
             const Operand& d = op(0);
             std::string expr = operand_expr(op(1));
             if (d.bits == 32) expr = "(uint32_t)(" + expr + ")";
