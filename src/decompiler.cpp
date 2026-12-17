@@ -160,6 +160,7 @@ struct Operand {
 struct Instr {
     uint64_t ip = 0;
     Mnem mnem = M_NOP;
+    bool ignored_operand_size = false;
     int count = 0;
     Operand op[3];
 };
@@ -255,6 +256,7 @@ struct Decoder {
             }
             break;
         }
+        out.ignored_operand_size=operand16;
         uint32_t width = rex_w ? 64 : 32;
         auto fail = [&]() { at = start; return false; };
         if (b == 0xcc) { stop = true; ++ip; return false; }
@@ -522,6 +524,98 @@ bool condition(const Flags& f, Mnem m, std::string& out) {
     return true;
 }
 
+// Bounded forward CFG for the width-aware bit-operation subset.  A
+// join receives the intersection of known incoming registers and flag
+// validity, while the generated C preserves the path's actual ZF value.
+// The pinned FlagRule::X86Shift preserves flags when the masked count is 0.
+bool prove_zero_flow(const std::vector<Instr>& insns) {
+    struct State { bool reached=false,zero=false; unsigned regs=0; };
+    std::vector<State> before(insns.size());
+    before[0]={true,false,(1u<<1)|(1u<<2)|(1u<<8)|(1u<<9)};
+    auto merge=[&](size_t at,State incoming) {
+        if (!before[at].reached) before[at]=incoming;
+        else {
+            before[at].zero&=incoming.zero;
+            before[at].regs&=incoming.regs;
+        }
+    };
+    auto initialized=[](State state,const Operand& operand) {
+        return operand.kind==Operand::IMM ||
+            (operand.kind==Operand::REG && (state.regs&(1u<<operand.reg)));
+    };
+    for (size_t i=0;i<insns.size();++i) {
+        const auto& in=insns[i];
+        if (in.ignored_operand_size && in.mnem!=M_NOP) return false;
+        const bool branch=in.mnem>=M_JMP && in.mnem<=M_JBE;
+        size_t target=0;
+        if (branch) {
+            auto pos=std::lower_bound(insns.cbegin(),insns.cend(),in.op[0].imm,
+                                     [](const Instr& row,uint64_t pc){return row.ip<pc;});
+            if (pos==insns.cend() || pos->ip!=in.op[0].imm) return false;
+            target=size_t(pos-insns.cbegin());
+            if (target<=i) return false;
+        }
+        if (!before[i].reached) return false;
+        auto state=before[i];
+        const auto& a=in.op[0];const auto& b=in.op[1];
+        auto set=[&] {
+            if (a.kind!=Operand::REG || (a.bits!=32 && a.bits!=64)) return false;
+            // This scalar lane excludes stack and frame storage.
+            if (a.reg==4 || a.reg==5) return false;
+            state.regs|=1u<<a.reg;
+            return true;
+        };
+        auto ready=[&](const Operand& x){return initialized(state,x);};
+        switch(in.mnem) {
+        case M_RET: if (!(state.regs&1u)) return false; continue;
+        case M_NOP: break;
+        case M_JMP: break;
+        case M_JE: case M_JNE: if (!state.zero) return false; break;
+        case M_CMOVE: case M_CMOVNE:
+            if (!state.zero || a.kind!=Operand::REG || b.kind!=Operand::REG ||
+                !ready(a) || !ready(b) || !set()) return false;
+            break;
+        case M_MOV:
+            if (!ready(b) || !set()) return false;
+            break;
+        case M_LEA:
+            if (b.kind!=Operand::MEM || !b.has_base || !(state.regs&(1u<<b.base)) ||
+                (b.has_index && !(state.regs&(1u<<b.index))) || !set()) return false;
+            break;
+        case M_TEST: case M_CMP:
+            if (!ready(a) || !ready(b)) return false;
+            state.zero=true;
+            break;
+        case M_XOR:
+            if (a.kind==Operand::REG && b.kind==Operand::REG && a.reg==b.reg) {
+                if (!set()) return false;
+                state.zero=true;
+                break;
+            }
+            [[fallthrough]];
+        case M_ADD: case M_SUB: case M_AND: case M_OR:
+            if (!ready(a) || !ready(b) || !set()) return false;
+            state.zero=true;
+            break;
+        case M_INC: case M_DEC:
+            if (!ready(a) || !set()) return false;
+            state.zero=true;
+            break;
+        case M_SHL: case M_SHR: case M_SAR:
+            if (!ready(a) || !ready(b) || !set()) return false;
+            if (b.kind==Operand::IMM && (b.imm&(a.bits-1))) state.zero=true;
+            break;
+        default:return false;
+        }
+        if (branch) merge(target,state);
+        if (in.mnem!=M_JMP) {
+            if (i+1==insns.size()) return false;
+            merge(i+1,state);
+        }
+    }
+    return true;
+}
+
 bool compile_function(const char* name, const std::vector<uint8_t>& code, uint64_t ip, std::string& result) {
     Decoder dec(code, ip);
     std::vector<Instr> insns;
@@ -541,9 +635,8 @@ bool compile_function(const char* name, const std::vector<uint8_t>& code, uint64
         if (ins.mnem>=M_AND && ins.mnem<=M_SAR) typed_bits=true;
         if (ins.mnem>=M_JMP && ins.mnem!=M_NOP && ins.mnem!=M_RET) control=true;
     }
-    // Do not guess shift-dependent flags (including the count-zero case)
-    // or consume flags across joins until the width-aware CFG is in place.
-    if (typed_bits && control) return false;
+    const bool modeled_join=typed_bits && control;
+    if (modeled_join && !prove_zero_flow(insns)) return false;
     std::vector<uint64_t> targets;
     for (const auto& ins : insns) {
         if (ins.mnem == M_JMP || (ins.mnem >= M_JE && ins.mnem <= M_JBE)) {
@@ -555,11 +648,15 @@ bool compile_function(const char* name, const std::vector<uint8_t>& code, uint64
     out << "    uint64_t rax = 0, rbx = 0, rsi = 0, rdi = 0, rbp = 0, rsp = 0;\n";
     out << "    uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;\n";
     Flags flags;
+    if (modeled_join) out<<"    uint32_t zf = 0;\n";
     for (const auto& ins : insns) {
         bool is_target = false;
         for (uint64_t t : targets) if (t == ins.ip) { is_target = true; break; }
         if (is_target) { out << "L_" << std::hex << ins.ip << std::dec << ":\n"; }
         auto op = [&](int i) { return ins.op[i]; };
+        auto update_zero=[&](const Operand& d) {
+            if (modeled_join) out<<"    zf = ("<<reg_expr(d)<<" == 0);\n";
+        };
         switch (ins.mnem) {
         case M_NOP: break;
         case M_RET: out << "    return rax;\n"; break;
@@ -587,6 +684,7 @@ bool compile_function(const char* name, const std::vector<uint8_t>& code, uint64
             std::string left = reg_expr(d), right = operand_expr(op(1));
             std::string expr = d.bits == 32 ? "(uint32_t)((uint32_t)(" + left + ") ^ (uint32_t)(" + right + "))" : "(" + left + " ^ " + right + ")";
             out << "    " << set_reg(d, expr) << "\n";
+            update_zero(d);
             flags = Flags{}; flags.kind = Flags::ZERO; flags.reg = d.reg; flags.bits = d.bits;
             break;
         }
@@ -597,6 +695,7 @@ bool compile_function(const char* name, const std::vector<uint8_t>& code, uint64
             const std::string expr="("+type+")(("+type+")("+reg_expr(d)+") "+sign+
                                    " ("+type+")("+operand_expr(op(1))+"))";
             out<<"    "<<set_reg(d,expr)<<"\n";
+            update_zero(d);
             flags=Flags{};
             break;
         }
@@ -605,7 +704,9 @@ bool compile_function(const char* name, const std::vector<uint8_t>& code, uint64
             const std::string type=d.bits==64 ? "uint64_t" : "uint32_t";
             const std::string mask=d.bits==64 ? "63u" : "31u";
             const std::string value="(("+type+")("+reg_expr(d)+"))";
-            const std::string count="((uint32_t)("+operand_expr(op(1))+") & "+mask+")";
+            const std::string raw_count="((uint32_t)("+operand_expr(op(1))+") & "+mask+")";
+            if (modeled_join) out<<"    { uint32_t shift_count = "<<raw_count<<";\n";
+            const std::string count=modeled_join ? "shift_count" : raw_count;
             std::string expr="("+value+(ins.mnem==M_SHL ? " << " : " >> ")+count+")";
             if (ins.mnem==M_SAR) {
                 const std::string all="(("+type+")"+(d.bits==64 ? "0xffffffffffffffffULL" : "0xffffffffu")+")";
@@ -613,12 +714,19 @@ bool compile_function(const char* name, const std::vector<uint8_t>& code, uint64
                 expr="("+expr+" | ((("+type+")0 - "+high+") & ("+all+" ^ ("+all+" >> "+count+"))))";
             }
             out<<"    "<<set_reg(d,"("+type+")("+expr+")")<<"\n";
+            if (modeled_join) out<<"    if (shift_count != 0) zf = ("<<reg_expr(d)<<" == 0); }\n";
             flags=Flags{};
             break;
         }
         case M_TEST: case M_CMP: {
             std::string left = operand_expr(op(0)), right = operand_expr(op(1));
-            uint32_t bits = op(0).kind == Operand::REG ? op(0).bits : op(0).bits;
+            uint32_t bits = op(0).bits;
+            if (modeled_join) {
+                const std::string type=bits==64 ? "uint64_t" : "uint32_t";
+                const std::string l="(("+type+")("+left+"))",r="(("+type+")("+right+"))";
+                out<<"    zf = ("<<l<<(ins.mnem==M_TEST ? " & " : " == ")<<r<<")"<<
+                    (ins.mnem==M_TEST ? " == 0;\n" : ";\n");
+            }
             flags = Flags{};
             if (ins.mnem == M_TEST) {
                 flags.kind = Flags::TEST; flags.expr = "(" + left + ") & (" + right + ")"; flags.bits = bits;
@@ -635,6 +743,7 @@ bool compile_function(const char* name, const std::vector<uint8_t>& code, uint64
                 ? "(uint32_t)((uint32_t)(" + left + ") " + sign + " (uint32_t)(" + right + "))"
                 : "(" + left + " " + sign + " " + right + ")";
             out << "    " << set_reg(d, expr) << "\n";
+            update_zero(d);
             flags = Flags{}; flags.kind = Flags::ZERO; flags.reg = d.reg; flags.bits = d.bits;
             break;
         }
@@ -646,6 +755,7 @@ bool compile_function(const char* name, const std::vector<uint8_t>& code, uint64
                 ? "(uint32_t)((uint32_t)(" + left + ") " + sign + " 1u)"
                 : "(" + left + " " + sign + " 1ULL)";
             out << "    " << set_reg(d, expr) << "\n";
+            update_zero(d);
             flags = Flags{}; flags.kind = Flags::ZERO; flags.reg = d.reg; flags.bits = d.bits;
             break;
         }
@@ -664,7 +774,9 @@ bool compile_function(const char* name, const std::vector<uint8_t>& code, uint64
         case M_JE: case M_JNE: case M_JL: case M_JLE: case M_JG: case M_JGE:
         case M_JA: case M_JAE: case M_JB: case M_JBE: {
             std::string cond;
-            if (!condition(flags, ins.mnem, cond)) return false;
+            if (modeled_join) {
+                cond=(ins.mnem==M_JE || ins.mnem==M_CMOVE) ? "zf" : "!zf";
+            } else if (!condition(flags, ins.mnem, cond)) return false;
             out << "    if (" << cond << ") goto L_" << std::hex << op(0).imm << std::dec << ";\n";
             break;
         }
@@ -674,7 +786,10 @@ bool compile_function(const char* name, const std::vector<uint8_t>& code, uint64
             const Operand& d = op(0);
             std::string expr = operand_expr(op(1));
             if (d.bits == 32) expr = "(uint32_t)(" + expr + ")";
-            out << "    if (" << cond << ") { " << set_reg(d, expr) << " }\n";
+            out << "    if (" << cond << ") { " << set_reg(d, expr) << " }";
+            if (modeled_join && d.bits==32)
+                out<<" else { "<<set_reg(d,"(uint32_t)("+std::string(REG_NAMES[d.reg])+")")<<" }";
+            out<<"\n";
             break;
         }
         }

@@ -21,3 +21,57 @@ DEMO uint32_t choose_shift(uint32_t count,uint32_t x,uint32_t fallback) {
     uint32_t shifted=x<<(count&31);
     return shifted==0 ? fallback : shifted;
 }
+
+#if !defined(_WIN32)
+#ifdef PE_FIXTURE
+/* Hand-authored benign ABI probes to exercise flags a compiler can optimize
+   away in ordinary C. No memory accesses or external calls. */
+__asm__(
+".globl carry_zero\n"
+"carry_zero:\n"
+" mov %edx,%eax\n"
+" test %r8d,%r8d\n"
+" shl %cl,%eax\n"
+" cmove %r9d,%eax\n"
+" ret\n"
+".globl zero_join\n"
+"zero_join:\n"
+" mov %edx,%eax\n"
+" test %r8d,%r8d\n"
+" je 1f\n"
+" and $7,%eax\n"
+" jmp 2f\n"
+"1:\n"
+" or $0x400,%eax\n"
+"2:\n"
+" shl %cl,%eax\n"
+" cmove %r9d,%eax\n"
+" ret\n"
+".globl unknown_zero\n"
+"unknown_zero:\n"
+" mov %edx,%eax\n"
+" shl %cl,%eax\n"
+" cmove %r8d,%eax\n"
+" ret\n"
+".globl other_flags\n"
+"other_flags:\n"
+" mov %edx,%eax\n"
+" shl %cl,%eax\n"
+" cmp %r8d,%eax\n"
+" cmovl %r9d,%eax\n"
+" ret\n"
+);
+#else
+DEMO uint32_t carry_zero(uint32_t count,uint32_t x,uint32_t probe,uint32_t fallback) {
+    count &= 31;
+    const uint32_t y=x<<count;
+    return (count ? y==0 : probe==0) ? fallback : y;
+}
+DEMO uint32_t zero_join(uint32_t count,uint32_t x,uint32_t probe,uint32_t fallback) {
+    count &= 31;
+    uint32_t y=probe ? x&7 : x|0x400;
+    const uint32_t z=y<<count;
+    return (count ? z==0 : y==0) ? fallback : z;
+}
+#endif
+#endif

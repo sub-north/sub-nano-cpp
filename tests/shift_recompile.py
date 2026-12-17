@@ -17,13 +17,15 @@ shapes={
     'shift_left':(U,U,U),'shift_right':(U,U,U),'sign_shift':(U,U,U),
     'shift_wide':(U,W,W),'sign_wide':(U,W,W),'wide_left':(U,W,W),
     'constant_step':(U,U),'constant_wide':(W,W),
-    'masks':(U,U,U),'bit_union':(W,W,W,W),
+    'masks':(U,U,U),'bit_union':(W,W,W,W),'choose_shift':(U,U,U,U),
 }
 counts=(0,1,2,7,15,31,32,33,63,64,65,127,255,256,0xffffffff)
 value32=(0,1,0x7fffffff,0x80000000,0x98765432,0xfffffffe,0xffffffff)
 value64=(*value32,0x7fffffffffffffff,0x8000000000000000,0xfedcba9876543210,0xffffffffffffffff)
 
 def vectors(name,types):
+    if name in ('carry_zero','zero_join'):
+        return itertools.product(counts,value32,(0,1,0x80000000),(11,0xffffffff))
     if name in ('shift_left','shift_right','sign_shift','shift_wide','sign_wide','wide_left'):
         return itertools.product(counts,value64 if types[1] is W else value32)
     return itertools.product(*(value64 if t is W else value32 for t in types))
@@ -39,6 +41,8 @@ def compile_source(source,library,optimize,windows):
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=os.name=='nt') as directory:
     root=Path(directory)
     windows=os.name=='nt'
+    if not windows:
+        shapes.update(carry_zero=(U,U,U,U,U),zero_join=(U,U,U,U,U))
     ext='.dll' if windows else '.so'
     original=root/('original'+ext)
     pe=root/'fixture.dll'
@@ -52,7 +56,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=os.name=='nt') as directo
         sp.run(['gcc','-O2','-DPE_FIXTURE','-fno-asynchronous-unwind-tables','-fno-stack-protector',
                 '-c',SRC,'-o',root/'fixture.o'],check=True,timeout=45)
         sp.run(['objcopy','-R','.comment','-O','pe-x86-64',root/'fixture.o',root/'fixture.obj'],check=True,timeout=45)
-        (root/'fixture.def').write_text('EXPORTS\n'+'\n'.join([*shapes,'choose_shift'])+'\n')
+        (root/'fixture.def').write_text('EXPORTS\n'+'\n'.join([*shapes,'unknown_zero','other_flags'])+'\n')
         sp.run(['ld','-mi386pep','--dll','--entry','shift_left',root/'fixture.obj',
                 root/'fixture.def','-o',pe],check=True,timeout=45)
         compile_source(SRC,original,True,False)
@@ -81,9 +85,12 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=os.name=='nt') as directo
         if windows:
             del actual
             _ctypes.FreeLibrary(handle._handle)
-    refused=sp.run([EXE,'decompile',pe,'choose_shift','--text'],capture_output=True,timeout=15)
-    assert refused.returncode and not refused.stdout and refused.stderr,refused
+    if not windows:
+        for unsafe in ('unknown_zero','other_flags'):
+            refused=sp.run([EXE,'decompile',pe,unsafe,'--text'],capture_output=True,timeout=15)
+            assert refused.returncode and not refused.stdout and refused.stderr,refused
+        print('Rejected uninitialized zero flag and additional signed flag on genuine ABI probes')
     if windows:
         del expected
         _ctypes.FreeLibrary(library._handle)
-    print(f'Scalar shifts/bitwise: {total} differential vectors; shift-dependent control flow refused')
+    print(f'Scalar shifts/bitwise: {total} differential vectors; including scoped zero-flag control')
