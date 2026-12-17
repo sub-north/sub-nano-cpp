@@ -368,7 +368,7 @@ struct Decoder {
             ip += at - start; return true;
         }
         if (b == 0x01 || b == 0x29 || b == 0x85 || b == 0x89 || b == 0x8b || b == 0x2b || b == 0x03 ||
-            b == 0x33 || b == 0x3b) {
+            b == 0x31 || b == 0x33 || b == 0x3b) {
             Operand rm; int reg;
             if (!decode_modrm(rex_r, rex_x, rex_b, width, rm, reg)) return fail();
             switch (b) {
@@ -381,6 +381,11 @@ struct Decoder {
             case 0x8b: out.mnem = M_MOV; out.op[0] = reg_operand(reg, width); out.op[1] = rm; break;
             case 0x2b: out.mnem = M_SUB; out.op[0] = reg_operand(reg, width); out.op[1] = rm; break;
             case 0x03: out.mnem = M_ADD; out.op[0] = reg_operand(reg, width); out.op[1] = rm; break;
+            case 0x31:
+                // Same pinned lift_binary XOR semantics, reversed encoding:
+                // ModRM r/m is the destination. Keep the new path register-only.
+                if (operand16 || rm.kind!=Operand::REG) return fail();
+                out.mnem=M_XOR; out.op[0]=rm; out.op[1]=reg_operand(reg,width); break;
             case 0x33: out.mnem = M_XOR; out.op[0] = reg_operand(reg, width); out.op[1] = rm; break;
             case 0x3b: out.mnem = M_CMP; out.op[0] = reg_operand(reg, width); out.op[1] = rm; break;
             }
