@@ -1,6 +1,17 @@
-# SubNano C++ — pure C++ reconstruction
+# SubNV-CPP
+![SubNV: black, deep purple, and metallic silver](docs/subnv-banner.svg)
 
-SubNano C++ is a standalone, standard-library-only C++20 reconstruction of the first verified x86-64 PE decompilation path from Zword's SubNano work. It reads a Windows x86-64 PE image, resolves an exported function, and decodes it into C pseudocode.
+**Beyond language. Driven by evidence.**
+
+> There is nothing new under the sun.
+
+Ecclesiastes 1:9 (attributed to Qoheleth, the Teacher).
+
+Part of the SubNV family: [Rust](https://github.com/sub-north/SubNV-Rust) | [CPP](https://github.com/sub-north/SubNV-CPP) | [Ultra](https://github.com/sub-north/SubNV-Ultra). Each repository can be used independently.
+
+This standalone implementation does not require SubNV-Rust or SubNV-Ultra. The verified scope is the six-function Windows x86-64 PE fixture.
+
+SubNV-CPP is a standalone, standard-library-only C++20 reconstruction of the first verified x86-64 PE decompilation path from Zword's SubNano work. It reads a Windows x86-64 PE image, resolves an exported function, and decodes it into C pseudocode.
 
 This repository contains the C++ implementation and the fixture, gate, and raw evidence for that verified slice. It is not a full build or replacement for Zword.
 
@@ -31,10 +42,10 @@ Run from an x64 Visual Studio Developer Command Prompt with MSVC installed:
 cl /nologo /O2 /MT /EHsc /std:c++20 src\decompiler.cpp src\subnano-cpp.cpp
 ```
 
-With no `/Fe` option, MSVC names the executable after the first source file (`decompiler.exe`). To produce the `subnano-cpp.exe` name used below, add `/Fe:subnano-cpp.exe` (or rename the output):
+With no `/Fe` option, MSVC names the executable after the first source file (`decompiler.exe`). To produce the `subnv-cpp.exe` name used below, add `/Fe:subnv-cpp.exe` (or rename the output):
 
 ```bat
-cl /nologo /O2 /MT /EHsc /std:c++20 /Fe:subnano-cpp.exe src\decompiler.cpp src\subnano-cpp.cpp
+cl /nologo /O2 /MT /EHsc /std:c++20 /Fe:subnv-cpp.exe src\decompiler.cpp src\subnano-cpp.cpp
 ```
 
 The build uses the static MSVC runtime (`/MT`) and no third-party dependencies.
@@ -42,7 +53,7 @@ The build uses the static MSVC runtime (`/MT`) and no third-party dependencies.
 ## Usage
 
 ```bat
-subnano-cpp.exe decompile <PE> <FUNCTION> --text
+subnv-cpp.exe decompile <PE> <FUNCTION> --text
 ```
 
 The command writes decompiled C pseudocode to stdout and exits `0` on success, or writes an error to stderr and exits `1` if the function cannot be decompiled. `--text` is accepted for Zword CLI compatibility; the CLI reads only the command, PE path, and function name, so additional Zword-style flags are ignored. Plain-text output is the only format.
@@ -89,7 +100,7 @@ Run from the repository root on Windows with Visual Studio C++ build tools, Pyth
 ```powershell
 python benchmarks/gate.py `
   --zword <path-to-original-zword.exe> `
-  --implementation "SubNano C++=<path-to-subnano-cpp.exe>" `
+  --implementation "SubNano C++=<path-to-subnv-cpp.exe>" `
   --repeats 5 `
   --out .tmp/gate-cpp
 ```
