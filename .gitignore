@@ -1,0 +1,10 @@
+# Build and local run outputs
+*.obj
+*.exe
+*.pdb
+*.ilk
+*.dll
+*.lib
+*.exp
+__pycache__/
+.tmp/

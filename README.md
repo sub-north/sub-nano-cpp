@@ -1,0 +1,108 @@
+# SubNano C++ — pure C++ reconstruction
+
+SubNano C++ is a standalone, standard-library-only C++20 reconstruction of the first verified x86-64 PE decompilation path from Zword's SubNano work. It reads a Windows x86-64 PE image, resolves an exported function, and decodes it into C pseudocode.
+
+This repository contains the C++ implementation and the fixture, gate, and raw evidence for that verified slice. It is not a full build or replacement for Zword.
+
+## Repository layout
+
+```text
+.
+├── LICENSE
+├── README.md
+├── .gitignore
+├── src/
+│   ├── decompiler.hpp
+│   ├── decompiler.cpp
+│   └── subnano-cpp.cpp
+└── benchmarks/
+    ├── fixture.c
+    ├── gate.py
+    ├── README.md
+    ├── gate-ultra-result.json
+    └── benchmark.png
+```
+
+## Build
+
+Run from an x64 Visual Studio Developer Command Prompt with MSVC installed:
+
+```bat
+cl /nologo /O2 /MT /EHsc /std:c++20 src\decompiler.cpp src\subnano-cpp.cpp
+```
+
+With no `/Fe` option, MSVC names the executable after the first source file (`decompiler.exe`). To produce the `subnano-cpp.exe` name used below, add `/Fe:subnano-cpp.exe` (or rename the output):
+
+```bat
+cl /nologo /O2 /MT /EHsc /std:c++20 /Fe:subnano-cpp.exe src\decompiler.cpp src\subnano-cpp.cpp
+```
+
+The build uses the static MSVC runtime (`/MT`) and no third-party dependencies.
+
+## Usage
+
+```bat
+subnano-cpp.exe decompile <PE> <FUNCTION> --text
+```
+
+The command writes decompiled C pseudocode to stdout and exits `0` on success, or writes an error to stderr and exits `1` if the function cannot be decompiled. `--text` is accepted for Zword CLI compatibility; the CLI reads only the command, PE path, and function name, so additional Zword-style flags are ignored. Plain-text output is the only format.
+
+## Verification
+
+`benchmarks/gate.py` is the Windows x86-64 PE recompile-and-compare gate. For each of the six exported functions in `benchmarks/fixture.c` (`zAdd`, `zMix`, `zSumTo`, `zLoop`, `zSwitch`, `zStore`) it:
+
+1. compiles the fixture to an x86-64 PE DLL with MSVC `/O2`;
+2. runs the decompiler under test on the exported function;
+3. recompiles the resulting pseudocode as C with MSVC `/Od`;
+4. calls the original and recompiled functions with the same deterministic inputs;
+5. compares return values and memory writes.
+
+The raw result from the published run is in [`benchmarks/gate-ultra-result.json`](benchmarks/gate-ultra-result.json).
+
+- **Gate result:** `"passed": true`.
+- **Behavior:** 6/6 fixture functions pass for **Original Zword**, **SubNano Rust**, and **SubNano C++** (as well as SubNano Ultra); `"SubNano C++__passed": true`.
+- **Text comparison:** `"SubNano C++": false` under `texts_identical`. The pseudocode is not byte-for-byte identical to Original Zword's output; the gate checks behavior after recompilation, not textual identity.
+
+## Benchmark results
+
+The medians below are taken from `summary.*.total` and `binaries.*.size_bytes` in `benchmarks/gate-ultra-result.json`. The gate measures each decompiler invocation in a Windows Job Object pinned to one CPU core (`affinity: 1`), after one warmup and across five measured trials per function.
+
+| Implementation | Median total wall (s) | Median total CPU (s) | Peak job memory (MiB) | Binary size (bytes) |
+| --- | ---: | ---: | ---: | ---: |
+| Original Zword | 0.5888998999944306 | 0.40625 | 5.171875 | 39,587,840 |
+| SubNano Rust | 0.0938783000165131 | 0.0625 | 2.59765625 | 474,624 |
+| **SubNano C++** | **0.0890717000074801** | **0.0625** | **3.02734375** | **326,656** |
+| SubNano Ultra | 0.0886778999993112 | 0.0625 | 3.41796875 | 774,656 |
+
+In rounded terms, SubNano C++ totals **~0.089 s wall**, **~0.063 s CPU**, **~3.03 MiB peak job memory**, and a **~327 KB binary**, versus Original Zword at **~0.589 s**, **~0.406 s**, **~5.17 MiB**, and **~39.6 MB**.
+
+Total wall and CPU times are sums of the per-function medians; peak job memory is the maximum per-function peak. Raw evidence: [`benchmarks/gate-ultra-result.json`](benchmarks/gate-ultra-result.json).
+
+![SubNano Rust, C++, and Ultra benchmark plot](benchmarks/benchmark.png)
+
+*Plot of the SubNano Rust, C++, and Ultra builds from the same benchmark run.*
+
+### Reproducing the gate
+
+Run from the repository root on Windows with Visual Studio C++ build tools, Python with `pywin32`, and an Original Zword binary available:
+
+```powershell
+python benchmarks/gate.py `
+  --zword <path-to-original-zword.exe> `
+  --implementation "SubNano C++=<path-to-subnano-cpp.exe>" `
+  --repeats 5 `
+  --out .tmp/gate-cpp
+```
+
+See [`benchmarks/README.md`](benchmarks/README.md) for gate details.
+
+## Limits
+
+- This is the **first x86-64 PE slice**, verified on the six fixture functions above. It is not full Zword parity and makes no claim of general decompilation correctness beyond this gate.
+- The verified behavior is for exported x86-64 PE functions in the recompile-and-compare harness. Other architectures, file formats, and upstream Zword replay corpora are out of scope for this repository.
+- The emitted pseudocode differs textually from Original Zword. The gate establishes behavioral equivalence under recompilation for the fixture vectors, not identical output text.
+- The benchmark figures are from the recorded run in `benchmarks/gate-ultra-result.json`; timings vary by host.
+
+## License and attribution
+
+Licensed under the Apache License 2.0. `LICENSE` is copied verbatim from Zword. SubNano C++ is derived from the Zword project's SubNano work; attribution is given to the Zword project and its contributors.
