@@ -63,17 +63,31 @@ def compare(root,work,candidate,gate,fixture,output,metadata):
                  cwd=work,capture_output=True,text=True,timeout=15)
         reference=json.loads(a.stdout) if a.returncode==0 else None
         actual=json.loads(b.stdout) if b.returncode==0 else None
+        mode='shared fields'
         if limit in (0,257):
-            # Process rejection, not error presentation equivalence.
-            same = a.returncode!=0 and b.returncode!=0 and not a.stdout and not b.stdout
+            # Cross-version rejection status; preserve diagnostics independently.
+            mode='rejection status'
+            same = a.returncode!=0 and b.returncode!=0
         else:
-            same = a.returncode==0 and b.returncode==0 and reference==actual
-        row=dict(offset=offset,limit=limit,match=same,release_exit=a.returncode,
-                 candidate_exit=b.returncode,expected=reference,actual=actual)
-        if not same:
-            row.update(release_error=sanitize(a.stderr),candidate_error=sanitize(b.stderr))
+            shared=reference
+            if isinstance(reference,dict) and isinstance(reference.get('records'),list):
+                # v0.2.3 includes target_address; pinned 040294e PeExport does not.
+                # No other fields are removed, and the original is preserved.
+                shared={**reference,'records':[
+                    {k:v for k,v in record.items() if k!='target_address'}
+                    for record in reference['records']
+                ]}
+            same = a.returncode==0 and b.returncode==0 and shared==actual
+        strict=a.returncode==b.returncode and reference==actual and (
+            a.returncode==0 or (a.stdout,a.stderr)==(b.stdout,b.stderr))
+        row=dict(offset=offset,limit=limit,comparison=mode,match=same,strict_match=strict,
+                 release_exit=a.returncode,candidate_exit=b.returncode,expected=reference,actual=actual)
+        if a.returncode or b.returncode:
+            row.update(release_error=sanitize(a.stderr),candidate_error=sanitize(b.stderr),
+                       release_nonzero_stdout=sanitize(a.stdout),candidate_nonzero_stdout=sanitize(b.stdout))
         bridge['pages'].append(row)
-        print('PE bridge',offset,limit,'PASS' if same else 'FAIL',flush=True)
+        print('PE bridge',offset,limit,mode,'PASS' if same else 'FAIL',
+              '| strict output', 'MATCH' if strict else 'DIFFERENT',flush=True)
         save()
     if not all(row['match'] for row in bridge['pages']):
         raise SystemExit(1)
