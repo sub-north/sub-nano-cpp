@@ -1,0 +1,30 @@
+name: Public Rust Toolchain Metadata Probe
+on:
+  push:
+    branches: ["sub-nano/public-toolchain-probe"]
+    paths: [".github/workflows/public-toolchain-probe.yml"]
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify official public manifest and inspect distribution sizes
+        shell: bash
+        run: |
+          set -euo pipefail
+          name=channel-rust-1.98.1.toml
+          base=https://static.rust-lang.org/dist
+          curl --fail --silent --show-error --location "$base/$name" -o "$name"
+          curl --fail --silent --show-error --location "$base/$name.sha256" -o "$name.sha256"
+          sum=$(awk 'NR==1 {print $1}' "$name.sha256")
+          printf '%s  %s\n' "$sum" "$name" | sha256sum -c
+          {
+            echo "Official Rust distribution manifest SHA256: $sum"
+            python3 -c 'import tomllib,urllib.request; p=tomllib.load(open("channel-rust-1.98.1.toml","rb")); print("Rust distribution date",p["date"]); [print(n,(t:=p["pkg"][n]["target"]["x86_64-unknown-linux-gnu"])["xz_hash"],urllib.request.urlopen(urllib.request.Request(t["xz_url"],method="HEAD"),timeout=15).headers.get("Content-Length")) for n in ["rustc","rust-std","cargo"]]'
+          } | tee official-rust-metadata.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: official-rust-toolchain-metadata
+          path: official-rust-metadata.txt
+          retention-days: 1
