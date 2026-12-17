@@ -5,6 +5,7 @@
 #include "pe_verified_export.hpp"
 #include "pe_imports.hpp"
 #include "pe_delay_imports.hpp"
+#include "pe_import_index.hpp"
 
 #include <cstdint>
 #include <cstring>
@@ -697,4 +698,19 @@ std::string pe_verified_delay(snapshot::VerifiedBytes&& verified, uint64_t offse
         page.next_offset.reset();
     }
     return pe_delay::json(page,offset,limit,status);
+}
+
+std::string pe_verified_import_index(snapshot::VerifiedBytes&& verified, uint64_t offset, size_t limit) {
+    if (!limit || limit>256) throw std::invalid_argument("private PE index page limit must be in 1..=256");
+    Pe pe;
+    pe.bytes=std::move(verified).take();
+    try {
+        if (!pe.parse(false))
+            return pe_import_index::json({},offset,limit,"unsupported","expected a PE32 or PE32+ image");
+        const auto index=pe_import_index::build(pe,pe.image_base,pe.thunk_size,
+                                                pe.import_rva,pe.import_size,pe.delay_rva,pe.delay_size);
+        return pe_import_index::json(index,offset,limit,"complete",{});
+    } catch(const std::runtime_error& e) {
+        return pe_import_index::json({},offset,limit,"malformed",e.what());
+    }
 }

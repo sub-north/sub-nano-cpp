@@ -27,7 +27,7 @@ inline uint32_t rva_add(uint32_t first,uint64_t second,const char* message) {
 }
 template<class Reader>
 void scan(const Reader& image,uint32_t rva,uint32_t size,unsigned step,bool delay,
-          uint64_t offset,size_t limit,Page& page) {
+          uint64_t offset,size_t limit,Page& page,uint64_t max_work=262144,bool verify_iat_end=false) {
     if (delay) page.partial("delay-load imports are outside this page's coverage");
     if (!rva && !size) return;
     const auto start=image.map(rva,size);
@@ -35,7 +35,7 @@ void scan(const Reader& image,uint32_t rva,uint32_t size,unsigned step,bool dela
     uint64_t cursor=0,work=0;
     bool skipped_bound=false;
     for (uint64_t i=0;i<size/20;++i) {
-        if (++work>262144) {page.partial("import lookup scan limit reached"); return;}
+        if (++work>max_work) {page.partial("import lookup scan limit reached"); return;}
         const auto descriptor=start+i*20;
         const auto original=image.get32(descriptor);
         const auto stamp=image.get32(descriptor+4);
@@ -54,13 +54,19 @@ void scan(const Reader& image,uint32_t rva,uint32_t size,unsigned step,bool dela
         const auto lookup_start=image.map(lookup,step);
         const auto lookup_available=image.available(lookup);
         std::optional<Text> library;
+        if (verify_iat_end) library=image.ascii(library_rva,UINT64_MAX);
         for (uint64_t index=0;;++index) {
-            if (++work>262144) {page.partial("import lookup scan limit reached"); return;}
+            if (++work>max_work) {page.partial("import lookup scan limit reached"); return;}
             const auto delta=index*step;
             const auto lrva=rva_add(lookup,delta,"import lookup RVA overflow");
             if (delta+step>lookup_available) throw std::runtime_error("unterminated PE import lookup table");
             const auto value=step==4 ? image.get32(lookup_start+delta) : image.get64(lookup_start+delta);
-            if (!value) break;
+            if (!value) {
+                if (verify_iat_end && (delta+step>iat_available ||
+                    (step==4 ? image.get32(iat_start+delta) : image.get64(iat_start+delta))!=0))
+                    throw std::runtime_error("PE ordinary import IAT does not terminate with its lookup table");
+                break;
+            }
             if (cursor<offset) {++cursor; continue;}
             if (page.records.size()==limit) {page.next_offset=cursor; return;}
             const auto irva=rva_add(iat,delta,"import IAT RVA overflow");

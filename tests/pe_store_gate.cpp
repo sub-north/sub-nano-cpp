@@ -14,7 +14,8 @@ int main(int argc,char** argv) {
     if (argc!=5 && argc!=6) return 2;
     const bool imports=argc==6 && std::filesystem::path(argv[5])=="imports";
     const bool delay=argc==6 && std::filesystem::path(argv[5])=="delay-imports";
-    if (argc==6 && !imports && !delay) return 2;
+    const bool index=argc==6 && std::filesystem::path(argv[5])=="import-index";
+    if (argc==6 && !imports && !delay && !index) return 2;
     try {
         const std::filesystem::path root(argv[1]);
         std::string hex;
@@ -29,7 +30,8 @@ int main(int argc,char** argv) {
         auto bytes=snapshot::posix::resolve(root,id,104857600);
 #endif
         const auto offset=std::stoull(argv[3]), limit=std::stoull(argv[4]);
-        std::cout << (imports ? pe_verified_import(std::move(bytes),offset,limit)
+        std::cout << (index ? pe_verified_import_index(std::move(bytes),offset,limit)
+                           : imports ? pe_verified_import(std::move(bytes),offset,limit)
                              : delay ? pe_verified_delay(std::move(bytes),offset,limit)
                                      : pe_verified_export(std::move(bytes),offset,limit));
         return !std::cout;

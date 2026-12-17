@@ -39,7 +39,7 @@ struct Table {
 };
 template<class Reader>
 void scan(const Reader& pe,uint32_t dir_rva,uint32_t size,unsigned step,uint64_t image_base,
-          uint64_t offset,size_t limit,Page& page) {
+          uint64_t offset,size_t limit,Page& page,uint64_t max_work=262144) {
     if (!dir_rva && !size) return;
     const auto start=pe.map(dir_rva,size);
     const uint64_t ordinal_flag=uint64_t{1}<<(step*8-1);
@@ -49,7 +49,7 @@ void scan(const Reader& pe,uint32_t dir_rva,uint32_t size,unsigned step,uint64_t
         catch (const std::runtime_error& e) {throw std::runtime_error(std::string(context)+": "+e.what());}
     };
     for (uint64_t i=0;i<size/32;++i) {
-        if (++work>262144) {page.diagnostic="PE delay import scan limit reached";return;}
+        if (++work>max_work) {page.diagnostic="PE delay import scan limit reached";return;}
         const auto descriptor=pe_imports::rva_add(dir_rva,i*32,"PE delay descriptor RVA overflow");
         const auto file=start+i*32;
         uint32_t fields[8]{},any=0;
@@ -72,7 +72,7 @@ void scan(const Reader& pe,uint32_t dir_rva,uint32_t size,unsigned step,uint64_t
         const auto bound=bound_rva ? std::optional<Table>(open(bound_rva,"PE delay import bound table")):std::nullopt;
         const auto unload=unload_rva ? std::optional<Table>(open(unload_rva,"PE delay import unload table")):std::nullopt;
         for (uint64_t j=0;;++j) {
-            if (++work>262144) {page.diagnostic="PE delay import scan limit reached";return;}
+            if (++work>max_work) {page.diagnostic="PE delay import scan limit reached";return;}
             const auto delta=j*step;
             const auto lookup_row=lookup.row(pe,delta,step), iat_row=iat.row(pe,delta,step);
             const auto bound_row=bound ? std::optional<Thunk>(bound->row(pe,delta,step)):std::nullopt;
