@@ -10,6 +10,15 @@
 #include "../src/macho_view_bytes.hpp"
 #include <charconv>
 #include <set>
+#include "../src/macho_select_image.hpp"
+#define SUBNANO_CAPTURE_LIBRARY
+#ifdef _WIN32
+#include "capture_test_fixture_windows.cpp"
+#else
+#include "capture_test_fixture.cpp"
+#endif
+#undef SUBNANO_CAPTURE_LIBRARY
+
 
 namespace {
 snapshot::VerifiedBytes held(const std::filesystem::path& root,const snapshot::Id& id) {
@@ -19,6 +28,78 @@ snapshot::VerifiedBytes held(const std::filesystem::path& root,const snapshot::I
     return snapshot::posix::resolve(root,id,104857600);
 #endif
 }
+void publish_view_fixture(const std::filesystem::path& root,const snapshot::Id& id,
+                          const std::vector<uint8_t>& bytes) {
+#ifdef _WIN32
+    auto guard=snapshot::win::guard_directory(root.parent_path(),true);
+    auto identity=current_identity();
+    auto sid=reinterpret_cast<TOKEN_USER*>(identity.data())->User.Sid;
+    publish(guard.path/root.filename(),id,bytes,sid);
+#else
+    using snapshot::posix::Fd;
+    snapshot::posix::walk_root(root.parent_path(),[&](int parent){
+        struct stat info{};
+        if (fstat(parent,&info)<0 || info.st_uid!=geteuid() || (info.st_mode&0077))
+            throw std::runtime_error("view fixture root must be private");
+        Fd destination(private_dir(parent,root.filename().c_str()));
+        Fd pool(private_dir(destination.n,"objects"));
+        Fd shard(private_dir(pool.n,id.hex().substr(0,2).c_str()));
+        Fd object(private_dir(shard.n,id.hex().c_str()));
+        publish(object.n,bytes,id);
+    });
+#endif
+}
+std::string capture_macho_fixture(const std::filesystem::path& root) {
+    std::vector<uint8_t> bytes;
+#ifdef _WIN32
+    auto directory=snapshot::win::guard_directory(root,true);
+    auto input=snapshot::win::open_plain(directory.path/"fixture.dylib",false);
+    LARGE_INTEGER length{};
+    if (!GetFileSizeEx(input.get(),&length) || length.QuadPart<32 || uint64_t(length.QuadPart)>bound)
+        throw std::runtime_error("invalid Mach-O fixture size");
+    bytes.resize(size_t(length.QuadPart));
+    DWORD actual=0;
+    if (!ReadFile(input.get(),bytes.data(),static_cast<DWORD>(bytes.size()),&actual,nullptr) || actual!=bytes.size())
+        throw std::runtime_error("could not read Mach-O fixture");
+#else
+    snapshot::posix::walk_root(root,[&](int parent){
+        Fd input(openat(parent,"fixture.dylib",O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC));
+        check_source(input);
+        uint8_t buffer[65536];
+        for (;;) {
+            const auto n=read(input.n,buffer,sizeof buffer);
+            if (n<0 && errno==EINTR) continue;
+            if (n<0 || uint64_t(n)>bound-bytes.size()) throw std::runtime_error("Mach-O fixture size limit");
+            if (!n) break;
+            bytes.insert(bytes.end(),buffer,buffer+n);
+        }
+    });
+#endif
+    macho_view::slice_of(bytes,0);
+#ifdef _WIN32
+    const auto id=snapshot::Id::parse(snapshot::win::sha256(bytes));
+#else
+    const auto id=snapshot::Id::parse(snapshot::posix::sha256(bytes));
+#endif
+    publish_view_fixture(root/"view-store",id,bytes);
+    return id.hex();
+}
+std::string select_view(std::filesystem::path store,const snapshot::Id& parent,uint64_t index) {
+    store=std::filesystem::absolute(store);
+    const auto input=held(store,parent);
+    const auto selected=macho_view::slice_of(input.bytes(),index);
+    const auto report=macho_select::image(input,selected);
+    const auto encoded=macho_view::encode_for_gate(input,{parent,index});
+    const std::vector<uint8_t> bytes(encoded.begin(),encoded.end());
+#ifdef _WIN32
+    const auto id=snapshot::Id::parse(snapshot::win::sha256(bytes));
+#else
+    const auto id=snapshot::Id::parse(snapshot::posix::sha256(bytes));
+#endif
+    publish_view_fixture(store,id,bytes);
+    return macho_select::report(parent,id,index,selected,report);
+}
+
 template<class Char>
 int pinned_read(int argc,Char** argv) {
     std::filesystem::path store=".zword";
@@ -89,6 +170,25 @@ int main(int argc,char** argv) {
 #endif
     if (argc>1) {
         const auto command=std::filesystem::path(argv[1]);
+        if (command=="fixture-macho-capture" || command=="macho-slice-select") {
+            try {
+                if (command=="fixture-macho-capture") {
+                    if (argc!=3) return 2;
+                    std::cout<<capture_macho_fixture(argv[2])<<'\n';
+                } else {
+                    if (argc!=6 || std::filesystem::path(argv[4])!="--store") return 2;
+                    const auto number=std::filesystem::path(argv[3]).string();
+                    uint64_t index=0;
+                    const auto result=std::from_chars(number.data(),number.data()+number.size(),index);
+                    if (result.ec!=std::errc() || result.ptr!=number.data()+number.size()) return 2;
+                    std::cout<<select_view(argv[5],snapshot::Id::parse(std::filesystem::path(argv[2]).string()),index);
+                }
+                return !std::cout;
+            } catch(const std::exception& e) {
+                std::cout<<"{\"status\":\"error\",\"message\":"<<listing::json_string(e.what())<<"}\n";
+                return 1;
+            }
+        }
         if (command=="fixture-macho-descriptor") {
             if (argc!=5) return 2;
             try {

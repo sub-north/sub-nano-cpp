@@ -83,7 +83,7 @@ def worker(work):
     metadata = work / 'pe-store-gate.exe'
     build = gate.run_batch([f'call "{vc}" >nul',
                             f'cl /nologo /O2 /MT /EHsc /std:c++20 /D_WIN32_WINNT=0x0A00 /Fe:"{metadata}" '
-                            f'"{ROOT / "tests/pe_store_gate.cpp"}" "{ROOT / "src/decompiler.cpp"}" bcrypt.lib'], cwd=work)
+                            f'"{ROOT / "tests/pe_store_gate.cpp"}" "{ROOT / "src/decompiler.cpp"}" bcrypt.lib advapi32.lib'], cwd=work)
     print(build.stdout,build.stderr,flush=True)
     build.check_returncode()
     capture = work / 'capture-test-fixture.exe'

@@ -40,7 +40,7 @@ def wrap(slices):
 exe=Path(sys.argv[1])
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp)
-    store=root/'store'
+    store=root/'view-store'
     (root/'demo.c').write_text('int increment(int n){return n+1;}\n')
     clang,ld,readobj=map(locate,('clang','ld64.lld','llvm-readobj'))
     objects=[]; dylibs=[]
@@ -64,11 +64,30 @@ with tempfile.TemporaryDirectory() as tmp:
                 out.write(data)
         assert path.read_bytes()==data
         return identity
-    original=admit(fat)
+    (root/'fixture.dylib').write_bytes(fat)
+    original=sp.check_output([exe,'fixture-macho-capture',root],cwd=root,text=True).strip()
+    assert original==digest(fat)
+    selections=[]
     def make(index):
         encoded=bytes.fromhex(sp.check_output([exe,'fixture-macho-descriptor',store,original,str(index)],text=True).strip())
         assert encoded==b'ZWMSV001'+original.encode()+struct.pack('<Q',index)
-        return admit(encoded)
+        selected=json.loads(sp.check_output([exe,'macho-slice-select',original,str(index),'--store',store],
+                                            cwd=root,text=True))
+        identity=digest(encoded)
+        assert selected['status']=='complete' and selected['binary_id']==identity
+        assert selected['size']==len(encoded) and selected['macho_slice_view']=={'parent_binary_id':original,'index':index}
+        off,length=extents[index]
+        assert selected['slice']['offset']==off and selected['slice']['size']==length
+        assert selected['image']['entry'] is None and selected['image']['architecture']==('x86_64','aarch64')[index]
+        assert selected['image']['segments'] and min(r['file_offset'] for r in selected['image']['segments'])==off
+        artifact=store/'objects'/identity[:2]/identity/'input.bin'
+        assert artifact.read_bytes()==encoded and not artifact.stat().st_mode&0o200
+        before=artifact.stat()
+        second=json.loads(sp.check_output([exe,'macho-slice-select',original,str(index),'--store',store],
+                                          cwd=root,text=True))
+        assert second==selected and before.st_ino==artifact.stat().st_ino and before.st_mtime_ns==artifact.stat().st_mtime_ns
+        selections.append(selected)
+        return identity
     def call(view,offset,limit,root_store=store):
         p=sp.run([exe,'macho-slice-bytes',view,'--store',root_store,'--offset',str(offset),'--limit',str(limit)],
                  cwd=root,capture_output=True,text=True,check=False)
@@ -96,11 +115,13 @@ with tempfile.TemporaryDirectory() as tmp:
     other=admit(b'ordinary non-view')
     assert call(other,0,1)==(1,{'status':'error','message':'binary ID does not identify a Mach-O slice view'})
     path=store/'objects'/original[:2]/original/'input.bin'
+    path.chmod(0o600)
     path.write_bytes(b'wrong parent content')
     code,error=call(views[0],0,1)
     assert code==1 and error['status']=='error' and 'no verified input snapshot' in error['message']
     path.write_bytes(fat)
     assert digest(path.read_bytes())==original
+    print('Native Mach-O selection: 2/2 linked layout reports and immutable reused descriptors')
     print('Stored Mach-O x86_64/arm64: 2/2 exact descriptors, 10/10 bounded original-byte pages; refused EOF overflow, oversized pages, malformed view, MH_OBJECT and wrong SHA parent')
     if len(sys.argv)>2:
         donor,report=map(Path,sys.argv[2:4])
@@ -117,6 +138,8 @@ with tempfile.TemporaryDirectory() as tmp:
                     rows.append(dict(index=n,select_status=selected.returncode,identity_match=False,
                                      diagnostic=doc.get('message','unavailable in this release')))
                     continue
+                rows.append(dict(index=n,selection=True,identity_match=True,
+                                 match=doc==selections[n],expected=doc,actual=selections[n]))
                 for off,lim in [(0,4096),(5,3),(extents[n][1],1)]:
                     original_page=sp.run([donor,'macho-slice-bytes',view,'--store',ref_store,
                                           '--offset',str(off),'--limit',str(lim)],cwd=root,
@@ -127,4 +150,4 @@ with tempfile.TemporaryDirectory() as tmp:
                                      match=(original_page.returncode,native_status)==(0,0) and stock==native))
         report.write_text(json.dumps(dict(tag='attested v0.2.3',import_status=proc.returncode,
                                           results=rows),indent=2)+'\n')
-        print('Mach-O stock cross-tag slice rows:',rows)
+        print('Mach-O stock cross-tag slice rows:',[{k:v for k,v in row.items() if k not in ('expected','actual')} for row in rows])

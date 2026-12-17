@@ -110,8 +110,10 @@ void capture(int root) {
     std::cout<<id.hex()<<'\n';
 }
 }
+#ifndef SUBNANO_CAPTURE_LIBRARY
 int main(int argc,char** argv) {
     if (argc!=2) return 2;
     try { snapshot::posix::walk_root(argv[1],capture); }
     catch (const std::exception& e) { std::cerr<<e.what()<<'\n'; return 1; }
 }
+#endif

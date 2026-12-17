@@ -144,8 +144,10 @@ void capture(const std::filesystem::path& test_root) {
     std::cout<<id.hex()<<'\n';
 }
 }
+#ifndef SUBNANO_CAPTURE_LIBRARY
 int wmain(int argc,wchar_t** argv) {
     if (argc!=2) return 2;
     try { capture(argv[1]); }
     catch (const std::exception& e) { std::cerr<<e.what()<<'\n'; return 1; }
 }
+#endif
