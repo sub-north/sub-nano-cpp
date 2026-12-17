@@ -7,6 +7,7 @@
 #include <bcrypt.h>
 #include "snapshot_binding.hpp"
 #include <filesystem>
+#include <limits>
 
 namespace snapshot::win {
 class Handle {
@@ -25,7 +26,7 @@ inline std::string sha256(const std::vector<uint8_t>& bytes) {
         ~Algorithm() { if (h) BCryptCloseAlgorithmProvider(h,0); }
     } algorithm;
     unsigned char digest[32]{};
-    if (bytes.size()>MAXULONG ||
+    if (bytes.size()>std::numeric_limits<ULONG>::max() ||
         BCryptOpenAlgorithmProvider(&algorithm.h,BCRYPT_SHA256_ALGORITHM,nullptr,0)<0 ||
         BCryptHash(algorithm.h,nullptr,0,const_cast<PUCHAR>(bytes.data()),static_cast<ULONG>(bytes.size()),
                    digest,static_cast<ULONG>(sizeof digest))<0)
