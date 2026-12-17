@@ -21,7 +21,8 @@ with tempfile.TemporaryDirectory() as work:
         sp.run(line.split(), cwd=root, check=True)
     data = root.joinpath("base.dll").read_bytes()
     digest = hashlib.sha256(data).hexdigest()
-    obj = root / "objects" / digest[:2] / digest
+    store = root / 'store'
+    obj = store / "objects" / digest[:2] / digest
     importer=Path(sys.argv[2]).resolve()
     (root/'fixture.dll').write_bytes(data)
     def capture():
@@ -43,7 +44,7 @@ with tempfile.TemporaryDirectory() as work:
     print("Native capture: clean publish, same-inode reuse and no-overwrite repair passed")
     rows, offset = [], 0
     while offset is not None:
-        page = json.loads(sp.check_output([gate, root, digest, str(offset), "1"]))
+        page = json.loads(sp.check_output([gate, store, digest, str(offset), "1"]))
         assert page["offset"] == offset and page["limit"] == 1 and page["status"] == "complete"
         rows.extend(page["records"])
         assert page["next_offset"] is None or page["next_offset"] > offset
@@ -57,6 +58,6 @@ with tempfile.TemporaryDirectory() as work:
     (root/'fixture.dll').symlink_to(root/'owned.dll')
     blocked=sp.run([importer,root],capture_output=True)
     assert blocked.returncode!=0 and not blocked.stdout and not list(obj.glob('input-*.bin'))
-    proc = sp.run([gate,root,digest,"0","1"],capture_output=True,check=False)
+    proc = sp.run([gate,store,digest,"0","1"],capture_output=True,check=False)
     assert proc.returncode != 0 and not proc.stdout
     print("Integrated held snapshot → SHA-256 → PE records → four JSON pages: PASS")
