@@ -15,10 +15,10 @@ using an unmodified imported archive extracted with its original line endings.
 | --- | --- |
 | CLI | 154 top-level variants, **0 complete**, two partial, 152 absent |
 | Runtime | Standalone C++20, no runtime upstream subprocess |
-| Partial implementation | Named export, x86-64 PE32+, basic integer operations, C-text emission; ZIP32 directory inspection |
+| Partial implementation | Named export, x86-64 PE32+, basic integer operations, C-text emission; ZIP32 and static archive directory inspection |
 | CLI controls | Line offset, whole-line byte budget, input cap; no PDB, persistent store or budget scheduler |
 | Unimplemented outputs | JSON, instruction evidence, source annotations, address lookup, paging metadata |
-| Other inputs | No ELF, Mach-O, managed bytecode, firmware or general archive support (only single-disk ZIP32 listings) |
+| Other inputs | ELF header and segment listing only; no Mach-O, managed bytecode, firmware or general archive support (no ZIP64, legacy filename encodings, or general extraction) |
 | Other backends | No other donor architecture, MCP, emulator, side databases, or auxiliary executables |
 | Verification | See native CI artifacts for the tested revision. No inference beyond those tests. |
 | Actual upstream branch coverage / performance | Unknown; not inferred from source volume or fixture checks |
@@ -35,3 +35,14 @@ Confirm that one matching test ran, not just exit code zero. Compare the built
 binary against the candidate using the Windows command in README. The original
 six samples are not an upstream test corpus. No claim of whole-repository
 equivalence, speedup, or exact pseudocode is made here.
+
+
+To run the archive checks against the retained fixture bytes:
+
+    python tests/static_archive.py PATH_TO_CLI DONOR/tests/fixtures/relocatable
+
+This ports the assertions in Zword's
+`ar_archives_list_members_and_import_libraries_list_imports` to the public
+C++ CLI. It does not run the Rust test suite. Source: Zword contributors
+(Apache-2.0), src/ar_archive.rs, src/coff_obj.rs and
+tests/relocatable_objects.rs. The native C++ reader is an adaptation.

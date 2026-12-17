@@ -22,7 +22,7 @@ class Cli(unittest.TestCase):
         cls.root = Path(d.name)
         cls.pe = cls.root/'example.dll'
         (cls.root/'example.c').write_text(FUNCTIONS)
-        (cls.root/'example.def').write_text("EXPORTS\nsum\ndelta\ntriple\noutside\n")
+        (cls.root/'example.def').write_text("EXPORTS\nsum\ndelta\ntriple\noutside\nodd-name=sum\n")
         for cmd in ['gcc -O2 -fcf-protection=branch -fno-asynchronous-unwind-tables -fno-stack-protector -c example.c',
                     'objcopy -R .note.gnu.property -R .comment -O pe-x86-64 example.o example.obj',
                     'ld -mi386pep --dll --entry sum example.obj example.def -o example.dll']:
@@ -61,6 +61,11 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.invoke(self.pe,'sum','--text','--offset',str(len(lines))),b'')
         self.assertEqual(self.invoke(self.pe,'sum','--text','--max-bytes',str(len(lines[0])+len(lines[1]))),b''.join(lines[:2]))
         self.invoke(self.pe,'sum','--text','--offset',str(len(lines)+1),success=False)
+
+    def test_non_c_name(self):
+        # A legal PE export need not be a legal C function name. Do not
+        # claim compilable output when we cannot safely render the name.
+        self.invoke(self.pe,'odd-name','--text',success=False)
 
     def test_reject_incomplete(self):
         self.invoke(self.pe,'outside','--text',success=False)

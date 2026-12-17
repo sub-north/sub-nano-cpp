@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import subprocess as sp
 import statistics
-import sys
+import tempfile
 import time
 from zipfile import ZipFile, ZIP_DEFLATED
 
@@ -38,14 +38,20 @@ def compare(root,work,candidate,gate,fixture,output):
             if p.suffix in ('.hpp','.cpp'):
                 z.write(p,'src/'+p.name)
         z.write(root/'README.md','README.md')
-    for offset,limit in [(0,100),(0,0),(1,1),(2,2),(100,100)]:
-        args = ['inspect','source.zip','--offset',str(offset),'--limit',str(limit)]
-        reference = json.loads(sp.check_output([donor,*args],cwd=work,timeout=15))
-        actual = json.loads(sp.check_output([candidate,*args],cwd=work,timeout=15))
-        same = reference == actual
-        results['samples'].append(dict(offset=offset,limit=limit,match=same,expected=reference,actual=actual))
-        print('ZIP page',offset,limit,'PASS' if same else 'FAIL')
-        save()
+    library = fixture.with_suffix('.lib')
+    if not library.is_file():
+        raise RuntimeError('MSVC did not produce an import library')
+    for label,path in [('ZIP',sample),('MSVC',library)]:
+        for offset,limit in [(0,100),(0,0),(1,1),(2,2),(100,100)]:
+            args = ['inspect',path.name,'--offset',str(offset),'--limit',str(limit)]
+            reference = json.loads(sp.check_output([donor,*args],cwd=path.parent,timeout=15))
+            actual = json.loads(sp.check_output([candidate,*args],cwd=path.parent,timeout=15))
+            same = reference == actual
+            results['samples'].append(dict(format=label,offset=offset,limit=limit,match=same,expected=reference,actual=actual))
+            print(label,'page',offset,limit,'PASS' if same else 'FAIL')
+            if not same:
+                print('Mismatch keys:',[k for k in set(reference)|set(actual) if reference.get(k)!=actual.get(k)])
+            save()
     # Alternate order and discard the warmup. This is a subprocess latency
     # measurement, not an in-process CPU or memory benchmark.
     timings={'candidate':[],'release':[]}
@@ -71,3 +77,26 @@ def compare(root,work,candidate,gate,fixture,output):
     save()
     if len(rows)!=len(gate.TARGETS) or not all(r['passed'] for r in rows) or not all(s['match'] for s in results['samples']):
         raise SystemExit(1)
+    # Same executable, inputs and flags as the correctness check, always a
+    # new store. Include process creation; text need not be byte-identical
+    # between implementations but must match each one's own earlier output.
+    reference_hashes = {row['function']:row['text_sha256'] for row in rows}
+    candidate_hashes = {row['function']:row['text_sha256'] for row in json.loads((output/'vectors.json').read_text())}
+    samples = {k:{f:[] for f in gate.TARGETS} for k in ('candidate','release')}
+    for trial in range(8):
+        for name in gate.TARGETS:
+            pairs=[('candidate',candidate,candidate_hashes),('release',donor,reference_hashes)]
+            if trial%2: pairs.reverse()
+            for label,exe,hashes in pairs:
+                with tempfile.TemporaryDirectory(dir=work) as temp:
+                    args = [exe,'decompile',fixture,name,'--text','--no-pdb','--budget-ms','600000','--store',Path(temp)/'store']
+                    start=time.perf_counter_ns()
+                    data=sp.check_output(args,cwd=work,timeout=180)
+                    elapsed=(time.perf_counter_ns()-start)/1e6
+                    if hashlib.sha256(data).hexdigest()!=hashes[name]:
+                        raise ValueError('output drift for '+name+' in '+label)
+                    if trial>=2: samples[label][name].append(elapsed)
+    results['decompile_ms']=samples
+    print('Six-export sum of median latencies (ms):',
+          {label:sum(statistics.median(v) for v in times.values()) for label,times in samples.items()})
+    save()

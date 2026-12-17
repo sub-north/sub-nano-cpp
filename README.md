@@ -71,14 +71,30 @@ its output. See `evidence/` for raw output and its PNG summary. Neither check
 runs the upstream Rust binary. For actual Windows donor comparisons supply
 `--zword` explicitly as below.
 
-### Inspect ZIP directories
+### Inspect archives and ELF headers
 
 `subnano-cpp inspect example.zip --offset 0 --limit 100` emits JSON listing
 compressed and original sizes, directory flags, header offsets, compression
 method and declared CRC. This read-only path does not inflate entries, verify
 their contents or extract files. Supports single-disk ZIP32 with ASCII or
 flagged UTF-8 member names; no ZIP64 or legacy name encodings. The page
-limit is 1000. See [the parity ledger](docs/PARITY.md) for missing surfaces.
+limit is 1000. For GNU, BSD and MSVC static archives, use
+`subnano-cpp inspect example.a` or `subnano-cpp inspect example.lib`.
+The native reader lists file offsets, member sizes, object roles and short
+import declarations. It never follows thin-archive paths.
+
+For little-endian x86-64, i386 and AArch64 ELF inputs, the inspect command
+pages load segments and reports an entry address when present. This is
+metadata only. The relocatable note describes upstream layout behaviour;
+the C++ tool does not perform that layout or decompile ELF files.
+
+The Windows CI job additionally checks a public Zword **v0.2.3** release
+after validating its published SHA-256 and GitHub provenance. This is
+not the imported development snapshot. Inspect the CI logs and artifacts
+for the exact revision, compared samples, errors and elapsed times. No
+release download is required to build or use the C++ CLI.
+
+See [the parity ledger](docs/PARITY.md) for missing surfaces.
 
 ## Verification
 

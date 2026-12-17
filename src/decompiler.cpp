@@ -574,7 +574,13 @@ bool compile_function(const char* name, const std::vector<uint8_t>& code, uint64
 } // namespace
 
 bool subnano_cpp_text(const char* path, const char* function, std::string& text, uint64_t limit) try {
-    if (!path || !function) return false;
+    if (!path || !function || !*function) return false;
+    // Do not emit an arbitrary export name as a C declaration.
+    for (auto c=function; *c; ++c) {
+        if ((*c>='a' && *c<='z') || (*c>='A' && *c<='Z') || *c=='_' ||
+            (c!=function && *c>='0' && *c<='9')) continue;
+        return false;
+    }
     Pe pe;
     if (!pe.read(path,limit)) return false;
     uint32_t rva = 0;

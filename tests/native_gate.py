@@ -21,7 +21,9 @@ def worker(work):
         sp.run(['g++', '-std=c++20', '-O2', '-Wall', '-Wextra', 'src/decompiler.cpp',
                 'src/subnano-cpp.cpp', '-o', exe], check=True)
         sp.run([sys.executable, 'tests/cli.py', exe], check=True)
+        sp.run([sys.executable, 'tests/elf.py', exe], check=True)
         sp.run([sys.executable, 'tests/archive.py', exe], check=True)
+        sp.run([sys.executable, 'tests/static_archive.py', exe, 'Ar.test_pages'], check=True)
         return
     sys.path.insert(0, str(ROOT / 'benchmarks'))
     import gate
@@ -33,6 +35,7 @@ def worker(work):
     print(build.stdout,build.stderr,flush=True)
     build.check_returncode()
     sp.run([sys.executable, 'tests/archive.py', exe], check=True)
+    sp.run([sys.executable, 'tests/static_archive.py', exe, 'Ar.test_pages'], check=True)
     gate.DEFAULT_STORE_ROOT = work / 'stores'
     fixture = gate.compile_fixture(vc, work / 'fixture')
     rows, _ = gate.check_behavior(vc, fixture, exe, work, work / 'roundtrip')
