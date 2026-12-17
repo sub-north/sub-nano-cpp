@@ -1,0 +1,37 @@
+# C++ parity ledger
+
+The donor is **Zword**, not the Nanolize Python repository. The source pin
+`4d673c9e62317a427e9fc52c3e2df7061a020b94` comes from the retained source
+snapshot's build-commit.txt (import `040294e8375aab4d4be514089206d5dd5930eb51`).
+The import's provenance should not be confused with an independently retrieved
+upstream commit. The import is not bundled here.
+
+The inventory derives commands from src/main.rs, enum Command (including
+explicit command-name overrides), not README keyword counts. Regenerate
+with `python tests/donor_inventory.py DONOR docs/donor-inventory.json`
+using an unmodified imported archive extracted with its original line endings.
+
+| Surface | Status |
+| --- | --- |
+| CLI | 154 top-level variants, **0 complete**, one partial, 153 absent |
+| Runtime | Standalone C++20, no runtime upstream subprocess |
+| Partial implementation | Named export, x86-64 PE32+, basic integer operations, C-text emission |
+| CLI controls | Line offset, whole-line byte budget, input cap; no PDB, persistent store or budget scheduler |
+| Unimplemented outputs | JSON, instruction evidence, source annotations, address lookup, paging metadata |
+| Other inputs | No ELF, Mach-O, managed bytecode, firmware or archive support |
+| Other backends | No other donor architecture, MCP, emulator, side databases, or auxiliary executables |
+| Verification | See native CI artifacts for the tested revision. No inference beyond those tests. |
+| Actual upstream branch coverage / performance | Unknown; not inferred from source volume or fixture checks |
+
+The line paging contract follows onecall.rs (always include the first line)
+and decomp_store.rs (offset equal to line count allowed, past the end
+rejected). For a local donor check on the imported snapshot, with the pinned
+Rust toolchain and dependencies available, run from the **donor directory**:
+
+    cargo test --locked --lib onecall::tests::cut_text_names_the_next_call_and_attachments_share_a_budget -- --exact
+    cargo build --locked --release --bin zword
+
+Confirm that one matching test ran, not just exit code zero. Compare the built
+binary against the candidate using the Windows command in README. The original
+six samples are not an upstream test corpus. No claim of whole-repository
+equivalence, speedup, or exact pseudocode is made here.
