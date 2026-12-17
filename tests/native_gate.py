@@ -41,6 +41,9 @@ def worker(work):
         print(row['function'], row['stage'], row.get('vectors', 0), 'PASS' if row['passed'] else 'FAIL')
     if {r['function'] for r in rows} != set(gate.TARGETS) or not all(r['passed'] for r in rows):
         raise SystemExit(1)
+    if os.environ.get('COMPARE_RELEASE')=='1':
+        from release_oracle import compare
+        compare(ROOT,work,exe,gate,fixture,EVIDENCE)
 
 
 def main():
@@ -57,7 +60,7 @@ def main():
     (EVIDENCE / 'run.json').write_text(json.dumps(info,indent=2)+'\n')
     output = p.stdout.decode(errors='replace')
     print(json.dumps(info), output)
-    rows = ['Sub Nano C++ / native fixture checks (not Zword parity)',info['platform'],
+    rows = ['Sub Nano C++ / native checks (not pinned donor parity)',info['platform'],
             'Exit: '+str(p.returncode)+' / '+info['source'],'Log SHA-256: '+sha,'']
     rows += [part for line in output.splitlines() for part in textwrap.wrap(line,95)][-18:]
     card = Image.new('RGB',(1200,40+28*len(rows)),'#110d18')
