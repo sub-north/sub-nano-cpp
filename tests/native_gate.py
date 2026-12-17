@@ -26,7 +26,10 @@ def worker(work):
         metadata = work / 'pe-store-gate'
         sp.run(['g++', '-std=c++20', '-O2', '-Wall', '-Wextra', 'tests/pe_store_gate.cpp',
                 'src/decompiler.cpp', '-lcrypto', '-o', metadata], check=True)
-        sp.run([sys.executable, 'tests/pe_store_gate.py', metadata], check=True)
+        importer = work / 'capture-test-fixture'
+        sp.run(['g++', '-std=c++20', '-O2', '-Wall', '-Wextra', 'tests/capture_test_fixture.cpp',
+                '-lcrypto', '-o', importer], check=True)
+        sp.run([sys.executable, 'tests/pe_store_gate.py', metadata, importer], check=True)
         sp.run([cursor], check=True)
         sp.run([sys.executable, 'tests/cli.py', exe], check=True)
         sp.run([sys.executable, 'tests/xa_catalog.py', exe], check=True)

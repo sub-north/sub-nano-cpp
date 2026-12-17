@@ -22,9 +22,25 @@ with tempfile.TemporaryDirectory() as work:
     data = root.joinpath("base.dll").read_bytes()
     digest = hashlib.sha256(data).hexdigest()
     obj = root / "objects" / digest[:2] / digest
-    obj.mkdir(parents=True)
-    obj.joinpath("input.bin").write_bytes(b"not the snapshot")
-    obj.joinpath("input-repair.bin").write_bytes(data)
+    importer=Path(sys.argv[2]).resolve()
+    (root/'fixture.dll').write_bytes(data)
+    def capture():
+        assert sp.check_output([importer,root],text=True).strip()==digest
+    capture()
+    canonical=obj/'input.bin'
+    assert canonical.read_bytes()==data and canonical.stat().st_mode&0o777==0o400
+    before=canonical.stat()
+    capture()
+    assert canonical.stat().st_ino==before.st_ino and canonical.stat().st_mtime_ns==before.st_mtime_ns
+    canonical.chmod(0o600)
+    canonical.write_bytes(b'wrong canonical')
+    capture()
+    assert canonical.read_bytes()==b'wrong canonical'
+    repairs=list(obj.glob('input-*.bin'))
+    assert len(repairs)==1 and repairs[0].read_bytes()==data and repairs[0].stat().st_mode&0o777==0o400
+    capture()
+    assert list(obj.glob('input-*.bin'))==repairs
+    print("Native capture: clean publish, same-inode reuse and no-overwrite repair passed")
     rows, offset = [], 0
     while offset is not None:
         page = json.loads(sp.check_output([gate, root, digest, str(offset), "1"]))
@@ -36,7 +52,11 @@ with tempfile.TemporaryDirectory() as work:
     assert [r["name"]["text"] if r["name"] else None for r in rows] == ["forward","sum","sum_alias",None]
     assert rows[0]["forwarder"]["text"] == "other.destination"
     assert rows[1]["target_rva"] == rows[2]["target_rva"] == rows[3]["target_rva"]
-    obj.joinpath("input-repair.bin").unlink()
+    repairs[0].unlink()
+    (root/'fixture.dll').rename(root/'owned.dll')
+    (root/'fixture.dll').symlink_to(root/'owned.dll')
+    blocked=sp.run([importer,root],capture_output=True)
+    assert blocked.returncode!=0 and not blocked.stdout and not list(obj.glob('input-*.bin'))
     proc = sp.run([gate,root,digest,"0","1"],capture_output=True,check=False)
     assert proc.returncode != 0 and not proc.stdout
     print("Integrated held snapshot → SHA-256 → PE records → four JSON pages: PASS")
